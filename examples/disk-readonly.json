@@ -1,0 +1,30 @@
+{
+  "disks": {
+    "original": {
+      "path": "../state/feasibility.d64",
+      "readonly": true
+    }
+  },
+  "actions": [
+    {
+      "at": 3,
+      "op": "insert_disk",
+      "disk_id": "original"
+    },
+    {
+      "at": 4,
+      "op": "type",
+      "text": "SAVE \"BLOCK\",8\n"
+    },
+    {
+      "at": 10,
+      "op": "type",
+      "text": "10 OPEN 1,8,15:INPUT#1,A,B$,C,D:PRINT A;B$:CLOSE 1\nRUN\n"
+    },
+    {
+      "at": 22,
+      "op": "snapshot",
+      "name": "protected.ppm"
+    }
+  ]
+}

@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+set -euo pipefail
+root="$(cd "$(dirname "$0")/.." && pwd)"
+zig="$root/.tools/zig-x86_64-linux-0.15.2/zig"
+[[ -x "$zig" ]] || { echo "Run ./scripts/bootstrap.sh first" >&2; exit 1; }
+exec "$zig" "$@"

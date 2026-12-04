@@ -1,0 +1,29 @@
+{
+  "disks": {
+    "blank-a": {
+      "path": "../state/feasibility.d64",
+      "label": "Blank disk A"
+    }
+  },
+  "actions": [
+    {
+      "at": 3,
+      "op": "insert_disk",
+      "disk_id": "blank-a"
+    },
+    {
+      "at": 4,
+      "op": "type",
+      "text": "10 PRINT \"PERSISTENT DISK\"\nSAVE \"HELLO\",8\n"
+    },
+    {
+      "at": 18,
+      "op": "snapshot",
+      "name": "saved.ppm"
+    },
+    {
+      "at": 19,
+      "op": "eject_disk"
+    }
+  ]
+}

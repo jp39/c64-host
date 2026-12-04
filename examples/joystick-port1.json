@@ -1,0 +1,36 @@
+{
+  "actions": [
+    {
+      "at": 3,
+      "op": "type",
+      "text": "10 POKE 56320,255:PRINT PEEK(56321) AND 31:GOTO 10\nRUN\n"
+    },
+    {
+      "at": 14,
+      "op": "joystick",
+      "port": 1,
+      "buttons": [
+        "left"
+      ],
+      "duration_ms": 1800
+    },
+    {
+      "at": 15.2,
+      "op": "snapshot",
+      "name": "port-1.ppm"
+    },
+    {
+      "at": 17,
+      "op": "snapshot",
+      "name": "released.ppm"
+    },
+    {
+      "at": 18,
+      "op": "keys",
+      "keys": [
+        "runstop"
+      ],
+      "duration_ms": 120
+    }
+  ]
+}

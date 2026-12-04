@@ -1,0 +1,42 @@
+{
+  "actions": [
+    {
+      "at": 3,
+      "op": "snapshot",
+      "name": "ready.ppm"
+    },
+    {
+      "at": 4,
+      "op": "type",
+      "text": "10 POKE 54296,4:POKE 54273,30:POKE 54277,9:POKE 54278,240:POKE 54276,33\n20 FOR I=0 TO 15:POKE 53280,I:FOR J=1 TO 100:NEXT J:NEXT I:GOTO 20\nRUN\n"
+    },
+    {
+      "at": 30,
+      "op": "snapshot",
+      "name": "demo-1.ppm"
+    },
+    {
+      "at": 32,
+      "op": "snapshot",
+      "name": "demo-2.ppm"
+    },
+    {
+      "at": 35,
+      "op": "keys",
+      "keys": [
+        "runstop"
+      ],
+      "duration_ms": 120
+    },
+    {
+      "at": 36,
+      "op": "type",
+      "text": "POKE 54276,32\n"
+    },
+    {
+      "at": 40,
+      "op": "snapshot",
+      "name": "stopped.ppm"
+    }
+  ]
+}

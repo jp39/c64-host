@@ -1,0 +1,448 @@
+const std = @import("std");
+const c = @import("c.zig").c;
+const dynamic = @import("dynamic.zig");
+const Frame = @import("frame.zig").Frame;
+const Viewer = @import("viewer.zig").Viewer;
+
+const SetPort = @TypeOf(&c.retro_set_controller_port_device);
+const Keyboard = c.retro_keyboard_callback;
+const DiskControl = c.retro_disk_control_callback;
+
+// Header-derived function types keep our dynamically loaded ABI checked by
+// the compiler without linking the executable against a particular core.
+const Api = struct {
+    library: std.DynLib,
+    retro_api_version: @TypeOf(&c.retro_api_version),
+    retro_set_environment: @TypeOf(&c.retro_set_environment),
+    retro_set_video_refresh: @TypeOf(&c.retro_set_video_refresh),
+    retro_set_audio_sample: @TypeOf(&c.retro_set_audio_sample),
+    retro_set_audio_sample_batch: @TypeOf(&c.retro_set_audio_sample_batch),
+    retro_set_input_poll: @TypeOf(&c.retro_set_input_poll),
+    retro_set_input_state: @TypeOf(&c.retro_set_input_state),
+    retro_init: @TypeOf(&c.retro_init),
+    retro_deinit: @TypeOf(&c.retro_deinit),
+    retro_load_game: @TypeOf(&c.retro_load_game),
+    retro_unload_game: @TypeOf(&c.retro_unload_game),
+    retro_get_system_info: @TypeOf(&c.retro_get_system_info),
+    retro_get_system_av_info: @TypeOf(&c.retro_get_system_av_info),
+    retro_set_controller_port_device: SetPort,
+    retro_run: @TypeOf(&c.retro_run),
+};
+
+// Libretro callbacks have no user-data pointer. Allow one core per process,
+// and keep its address stable until all native callbacks have stopped.
+var active: ?*Core = null;
+
+pub const Core = struct {
+    allocator: std.mem.Allocator,
+    strings: std.mem.Allocator,
+    api: Api,
+    viewer: *Viewer,
+    clock: *std.time.Timer,
+    options: std.StringHashMap([:0]const u8),
+    system_dir: [:0]const u8,
+    save_dir: [:0]const u8,
+    assets_dir: [:0]const u8,
+    frame: Frame = .{},
+    pixel_format: c_uint = 0,
+    av: c.retro_system_av_info = std.mem.zeroes(c.retro_system_av_info),
+    keyboard: Keyboard = std.mem.zeroes(Keyboard),
+    disks: DiskControl = std.mem.zeroes(DiskControl),
+    keys: [512]bool = @splat(false),
+    pads: [2]u16 = .{ 0, 0 },
+    options_dirty: bool = false,
+    quit: bool = false,
+    failed: ?anyerror = null,
+    initialized: bool = false,
+    loaded: bool = false,
+    video_frames: u64 = 0,
+    audio_frames: u64 = 0,
+    duplicate_frames: u64 = 0,
+    unknown: std.AutoHashMap(c_uint, void),
+
+    pub fn init(
+        allocator: std.mem.Allocator,
+        strings: std.mem.Allocator,
+        path: []const u8,
+        viewer: *Viewer,
+        clock: *std.time.Timer,
+    ) !Core {
+        var api = try dynamic.open(Api, path);
+        errdefer api.library.close();
+
+        return .{
+            .allocator = allocator,
+            .strings = strings,
+            .api = api,
+            .viewer = viewer,
+            .clock = clock,
+            .options = std.StringHashMap([:0]const u8).init(allocator),
+            .unknown = std.AutoHashMap(c_uint, void).init(allocator),
+            .system_dir = try absoluteZ(strings, "state/system"),
+            .save_dir = try absoluteZ(strings, "state/saves"),
+            .assets_dir = try absoluteZ(strings, "assets/cores"),
+        };
+    }
+
+    pub fn start(self: *Core) !void {
+        if (active != null) return error.CoreAlreadyActive;
+        active = self;
+        if (self.api.retro_api_version() != c.RETRO_API_VERSION) {
+            return error.UnsupportedLibretroAbi;
+        }
+
+        // Install callbacks before initialization: VICE negotiates options,
+        // keyboard events, and disk functions during its startup calls.
+        self.api.retro_set_environment(environmentCallback);
+        self.api.retro_set_video_refresh(videoCallback);
+        self.api.retro_set_audio_sample(audioCallback);
+        self.api.retro_set_audio_sample_batch(audioBatchCallback);
+        self.api.retro_set_input_poll(inputPollCallback);
+        self.api.retro_set_input_state(inputStateCallback);
+        self.api.retro_init();
+        self.initialized = true;
+
+        var info: c.retro_system_info = undefined;
+        self.api.retro_get_system_info(&info);
+        std.log.info("Core: {s} {s}", .{
+            info.library_name,
+            info.library_version,
+        });
+        if (!self.api.retro_load_game(null)) return error.BootFailed;
+        self.loaded = true;
+
+        // VICE starts with disconnected controllers. Its joystick subclass
+        // avoids the additional frontend hotkeys attached to a RetroPad.
+        for (0..2) |port| {
+            self.api.retro_set_controller_port_device(@intCast(port), 257);
+        }
+        self.api.retro_get_system_av_info(&self.av);
+        if (self.failed) |err| return err;
+    }
+
+    pub fn run(self: *Core) !void {
+        self.api.retro_run();
+        if (self.failed) |err| return err;
+    }
+
+    pub fn setKeys(self: *Core, desired: [512]bool) !void {
+        const callback = self.keyboard.callback orelse
+            return error.KeyboardUnavailable;
+
+        // Release ordinary keys before modifiers. Press modifiers before
+        // ordinary keys, preserving Shift and control-key semantics.
+        for (0..300) |key| {
+            if (self.keys[key] and !desired[key]) {
+                callback(false, @intCast(key), 0, 0);
+            }
+        }
+        for (300..512) |key| {
+            if (self.keys[key] and !desired[key]) {
+                callback(false, @intCast(key), 0, 0);
+            }
+        }
+        for (300..512) |key| {
+            if (!self.keys[key] and desired[key]) {
+                callback(true, @intCast(key), 0, 0);
+            }
+        }
+        for (0..300) |key| {
+            if (!self.keys[key] and desired[key]) {
+                callback(true, @intCast(key), 0, 0);
+            }
+        }
+        self.keys = desired;
+    }
+
+    pub fn ejectDisk(self: *Core) !void {
+        const eject = self.disks.set_eject_state orelse
+            return error.DiskInterfaceUnavailable;
+
+        // An empty VICE slot can report failure while becoming ejected.
+        // Check the resulting state rather than that first return value.
+        _ = eject(true);
+        if (!self.disks.get_eject_state.?()) return error.DiskEjectFailed;
+    }
+
+    pub fn insertDisk(
+        self: *Core,
+        path: [:0]const u8,
+        readonly: bool,
+    ) !void {
+        try self.ejectDisk();
+        if (self.disks.get_num_images.?() == 0) {
+            if (!self.disks.add_image_index.?()) return error.DiskSlotFailed;
+        }
+
+        const info: c.retro_game_info = .{
+            .path = path,
+            .data = null,
+            .size = 0,
+            .meta = null,
+        };
+        if (!self.disks.replace_image_index.?(0, &info)) {
+            return error.DiskSelectFailed;
+        }
+        if (!self.disks.set_image_index.?(0)) return error.DiskSelectFailed;
+
+        // Notify the core before its next frame so disk writes respect the
+        // operator's protection setting. No emulation runs during this swap.
+        try self.options.put(
+            "vice_floppy_write_protection",
+            if (readonly) "enabled" else "disabled",
+        );
+        self.options_dirty = true;
+        if (!self.disks.set_eject_state.?(false)) {
+            return error.DiskInsertFailed;
+        }
+    }
+
+    pub fn stop(self: *Core) void {
+        // Unload content first so attached disks can flush normally. The
+        // initialized/loaded flags also make partial-startup cleanup safe.
+        if (self.loaded) {
+            self.setKeys(@splat(false)) catch {};
+            self.pads = .{ 0, 0 };
+            self.api.retro_unload_game();
+            self.loaded = false;
+        }
+        if (self.initialized) {
+            self.api.retro_deinit();
+            self.initialized = false;
+        }
+        if (active == self) active = null;
+    }
+
+    pub fn deinit(self: *Core) void {
+        self.stop();
+        self.frame.deinit(self.allocator);
+        self.options.deinit();
+        self.unknown.deinit();
+        self.api.library.close();
+    }
+
+    fn fail(self: *Core, err: anyerror) void {
+        // C callbacks cannot return Zig errors. Record the failure and let
+        // the next main-thread check end emulation through normal cleanup.
+        std.log.err("Core callback: {s}", .{@errorName(err)});
+        self.failed = err;
+        self.quit = true;
+    }
+
+    fn overrides(key: []const u8) ?[:0]const u8 {
+        const values = .{
+            .{ "vice_read_vicerc", "disabled" },
+            .{ "vice_autostart", "disabled" },
+            .{ "vice_autoloadwarp", "disabled" },
+            .{ "vice_statusbar", "disabled" },
+            .{ "vice_statusbar_startup", "disabled" },
+            .{ "vice_statusbar_messages", "disabled" },
+            .{ "vice_keyboard_keymap", "symbolic" },
+            .{ "vice_physical_keyboard_pass_through", "enabled" },
+            .{ "vice_joyport", "2" },
+        };
+        inline for (values) |entry| {
+            if (std.mem.eql(u8, key, entry[0])) return entry[1];
+        }
+        return null;
+    }
+
+    fn readOptions(self: *Core, data: ?*anyopaque) !void {
+        var variables: [*]const c.retro_variable = @ptrCast(@alignCast(data.?));
+        while (variables[0].key != null) : (variables += 1) {
+            const key = try self.strings.dupe(
+                u8,
+                std.mem.span(variables[0].key),
+            );
+            const description = std.mem.span(variables[0].value);
+
+            // Legacy option descriptions are "Label; default|alternative".
+            // Copy values into the session arena: the core may retain them.
+            const separator = std.mem.indexOf(u8, description, "; ") orelse
+                return error.InvalidOption;
+            const rest = description[separator + 2 ..];
+            const end = std.mem.indexOfScalar(u8, rest, '|') orelse rest.len;
+            const value = overrides(key) orelse
+                try self.strings.dupeZ(u8, rest[0..end]);
+            try self.options.put(key, value);
+        }
+    }
+
+    fn environment(
+        self: *Core,
+        command: c_uint,
+        data: ?*anyopaque,
+    ) !bool {
+        switch (command) {
+            c.RETRO_ENVIRONMENT_GET_SYSTEM_DIRECTORY => {
+                out([*c]const u8, data).* = self.system_dir.ptr;
+            },
+            c.RETRO_ENVIRONMENT_GET_SAVE_DIRECTORY => {
+                out([*c]const u8, data).* = self.save_dir.ptr;
+            },
+            c.RETRO_ENVIRONMENT_GET_CORE_ASSETS_DIRECTORY => {
+                out([*c]const u8, data).* = self.assets_dir.ptr;
+            },
+            c.RETRO_ENVIRONMENT_GET_CAN_DUPE => out(bool, data).* = true,
+            c.RETRO_ENVIRONMENT_SHUTDOWN => self.quit = true,
+            c.RETRO_ENVIRONMENT_SET_PIXEL_FORMAT => {
+                const format = out(c_uint, data).*;
+                if (format > 2) return false;
+                self.pixel_format = format;
+            },
+            c.RETRO_ENVIRONMENT_SET_KEYBOARD_CALLBACK => {
+                self.keyboard = out(Keyboard, data).*;
+            },
+            c.RETRO_ENVIRONMENT_SET_DISK_CONTROL_INTERFACE => {
+                self.disks = out(DiskControl, data).*;
+            },
+            c.RETRO_ENVIRONMENT_SET_DISK_CONTROL_EXT_INTERFACE => {
+                // The extended interface begins with the base struct's
+                // function pointers. This host needs only those operations.
+                self.disks = out(DiskControl, data).*;
+            },
+            c.RETRO_ENVIRONMENT_GET_VARIABLE => {
+                const variable = out(c.retro_variable, data);
+                const key = std.mem.span(variable.key);
+                const value = self.options.get(key) orelse {
+                    variable.value = null;
+                    return false;
+                };
+                variable.value = value.ptr;
+            },
+            c.RETRO_ENVIRONMENT_SET_VARIABLES => try self.readOptions(data),
+            c.RETRO_ENVIRONMENT_GET_VARIABLE_UPDATE => {
+                out(bool, data).* = self.options_dirty;
+                self.options_dirty = false;
+            },
+            c.RETRO_ENVIRONMENT_GET_LOG_INTERFACE => {
+                out(c.retro_log_callback, data).log = c.host_core_log;
+            },
+            c.RETRO_ENVIRONMENT_SET_SYSTEM_AV_INFO => {
+                self.av = out(c.retro_system_av_info, data).*;
+            },
+            c.RETRO_ENVIRONMENT_SET_GEOMETRY => {
+                self.av.geometry = out(c.retro_game_geometry, data).*;
+            },
+            c.RETRO_ENVIRONMENT_GET_LANGUAGE,
+            c.RETRO_ENVIRONMENT_GET_CORE_OPTIONS_VERSION,
+            c.RETRO_ENVIRONMENT_GET_MESSAGE_INTERFACE_VERSION,
+            => out(c_uint, data).* = 0,
+            c.RETRO_ENVIRONMENT_GET_DISK_CONTROL_INTERFACE_VERSION => {
+                out(c_uint, data).* = 1;
+            },
+            c.RETRO_ENVIRONMENT_GET_AUDIO_VIDEO_ENABLE => {
+                out(c_int, data).* = 3;
+            },
+            c.RETRO_ENVIRONMENT_SET_MESSAGE => {
+                std.log.info("VICE: {s}", .{out(c.retro_message, data).msg});
+            },
+            c.RETRO_ENVIRONMENT_SET_SUPPORT_NO_GAME,
+            c.RETRO_ENVIRONMENT_SET_INPUT_DESCRIPTORS,
+            c.RETRO_ENVIRONMENT_SET_CONTROLLER_INFO,
+            c.RETRO_ENVIRONMENT_SET_MEMORY_MAPS,
+            c.RETRO_ENVIRONMENT_SET_CORE_OPTIONS_DISPLAY,
+            => {},
+            else => {
+                // Optional capabilities are negotiated, not assumed. Log
+                // each declined command once instead of once per frame.
+                if (!self.unknown.contains(command)) {
+                    try self.unknown.put(command, {});
+                    std.log.debug(
+                        "Declining optional environment command {d}",
+                        .{command},
+                    );
+                }
+                return false;
+            },
+        }
+        return true;
+    }
+};
+
+fn absoluteZ(allocator: std.mem.Allocator, path: []const u8) ![:0]const u8 {
+    const absolute = try std.fs.cwd().realpathAlloc(allocator, path);
+    return allocator.dupeZ(u8, absolute);
+}
+
+/// The command determines the pointed-to C type. Callers must only use this
+/// after matching that command; optional interfaces may pass a null pointer.
+fn out(comptime T: type, data: ?*anyopaque) *T {
+    return @ptrCast(@alignCast(data.?));
+}
+
+fn environmentCallback(
+    command: c_uint,
+    data: ?*anyopaque,
+) callconv(.c) bool {
+    const self = active.?;
+    return self.environment(command, data) catch |err| {
+        self.fail(err);
+        return false;
+    };
+}
+
+fn videoCallback(
+    data: ?*const anyopaque,
+    width: c_uint,
+    height: c_uint,
+    pitch: usize,
+) callconv(.c) void {
+    const self = active.?;
+    if (data) |pixels| {
+        self.frame.update(
+            self.allocator,
+            @ptrCast(pixels),
+            width,
+            height,
+            pitch,
+            self.pixel_format,
+            self.clock.read(),
+        ) catch |err| {
+            self.fail(err);
+            return;
+        };
+        self.video_frames += 1;
+    } else {
+        // A null video buffer means reuse the previous image, not clear it.
+        self.duplicate_frames += 1;
+    }
+}
+
+fn audioBatchCallback(data: [*c]const i16, frames: usize) callconv(.c) usize {
+    const self = active.?;
+    self.viewer.audio(data, frames) catch |err| {
+        self.fail(err);
+        return 0;
+    };
+    self.audio_frames += frames;
+    return frames;
+}
+
+fn audioCallback(left: i16, right: i16) callconv(.c) void {
+    // Compatibility fallback. VICE normally uses the batched callback.
+    const samples = [_]i16{ left, right };
+    _ = audioBatchCallback(&samples, 1);
+}
+
+fn inputPollCallback() callconv(.c) void {}
+
+fn inputStateCallback(
+    port: c_uint,
+    device: c_uint,
+    index: c_uint,
+    button: c_uint,
+) callconv(.c) i16 {
+    _ = index;
+    const self = active.?;
+    const base_device = device & 255;
+
+    if (base_device == c.RETRO_DEVICE_JOYPAD and port < 2 and button < 16) {
+        const mask = @as(u16, 1) << @intCast(button);
+        return @intFromBool((self.pads[port] & mask) != 0);
+    }
+    if (base_device == c.RETRO_DEVICE_KEYBOARD and button < self.keys.len) {
+        return @intFromBool(self.keys[button]);
+    }
+    return 0;
+}

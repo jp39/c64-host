@@ -1,0 +1,370 @@
+const std = @import("std");
+const builtin = @import("builtin");
+const c = @import("c.zig").c;
+const Core = @import("core.zig").Core;
+const Viewer = @import("viewer.zig").Viewer;
+const Observations = @import("observations.zig").Observations;
+const script_module = @import("script.zig");
+
+// Signal handlers request shutdown only. Core and SDL cleanup stays on the
+// main thread, outside the signal handler and native callbacks.
+var interrupted = std.atomic.Value(bool).init(false);
+
+fn onSignal(_: c_int) callconv(.c) void {
+    interrupted.store(true, .monotonic);
+}
+
+const ActionLog = struct {
+    op: script_module.Operation,
+    scheduled_s: f64,
+    applied_s: f64,
+};
+
+/// The script controller uses this same narrow surface a future IPC adapter
+/// will use. All methods except image encoding run on the emulation thread.
+const Driver = struct {
+    core: *Core,
+    writer: *Observations,
+    allocator: std.mem.Allocator,
+    output: []const u8,
+    actions: std.ArrayList(ActionLog) = .empty,
+
+    pub fn setKeys(self: *Driver, keys: [512]bool) !void {
+        try self.core.setKeys(keys);
+    }
+
+    pub fn setPad(self: *Driver, pad: usize, state: u16) void {
+        self.core.pads[pad] = state;
+    }
+
+    pub fn insertDisk(
+        self: *Driver,
+        path: [:0]const u8,
+        readonly: bool,
+    ) !void {
+        try self.core.insertDisk(path, readonly);
+    }
+
+    pub fn ejectDisk(self: *Driver) !void {
+        try self.core.ejectDisk();
+    }
+
+    pub fn quit(self: *Driver) void {
+        self.core.quit = true;
+    }
+
+    pub fn logAction(
+        self: *Driver,
+        op: script_module.Operation,
+        scheduled: u64,
+        applied: u64,
+    ) !void {
+        try self.actions.append(self.allocator, .{
+            .op = op,
+            .scheduled_s = asSeconds(scheduled),
+            .applied_s = asSeconds(applied),
+        });
+    }
+
+    pub fn observe(self: *Driver, name: []const u8) !void {
+        const path = try std.fs.path.join(
+            self.allocator,
+            &.{ self.output, name },
+        );
+        defer self.allocator.free(path);
+
+        // The worker receives a copy, not a pointer into VICE's framebuffer.
+        try self.writer.submit(self.core.frame, path);
+    }
+};
+
+const Arguments = struct {
+    core: []const u8 = "assets/cores/vice_x64sc_libretro.so",
+    script: ?[]const u8 = null,
+    output: []const u8 = "captures/latest",
+    seconds: ?f64 = null,
+    mute: bool = false,
+};
+
+fn parseArguments(args: []const [:0]u8) !?Arguments {
+    var result: Arguments = .{};
+    var i: usize = 1;
+    while (i < args.len) : (i += 1) {
+        const flag = args[i];
+        if (std.mem.eql(u8, flag, "--help")) {
+            std.debug.print(
+                "Usage: c64-host [--core FILE] [--script FILE] " ++
+                    "[--seconds N] [--output DIR] [--mute]\n",
+                .{},
+            );
+            return null;
+        }
+        if (std.mem.eql(u8, flag, "--mute")) {
+            result.mute = true;
+            continue;
+        }
+
+        // All remaining options take one value. Reject missing values before
+        // opening SDL or loading a native core.
+        if (i + 1 == args.len) return error.MissingArgument;
+        i += 1;
+        const value = args[i];
+        if (std.mem.eql(u8, flag, "--core")) {
+            result.core = value;
+        } else if (std.mem.eql(u8, flag, "--script")) {
+            result.script = value;
+        } else if (std.mem.eql(u8, flag, "--output")) {
+            result.output = value;
+        } else if (std.mem.eql(u8, flag, "--seconds")) {
+            const duration = try std.fmt.parseFloat(f64, value);
+            if (duration <= 0) return error.InvalidTime;
+            _ = try script_module.seconds(duration);
+            result.seconds = duration;
+        } else {
+            return error.UnknownArgument;
+        }
+    }
+
+    return result;
+}
+
+fn asSeconds(ns: u64) f64 {
+    return @as(f64, @floatFromInt(ns)) / std.time.ns_per_s;
+}
+
+fn millis(ns: u64) f64 {
+    return @as(f64, @floatFromInt(ns)) / std.time.ns_per_ms;
+}
+
+fn percentile(sorted: []const u64, fraction: f64) f64 {
+    if (sorted.len == 0) return 0;
+
+    const last: f64 = @floatFromInt(sorted.len - 1);
+    const index: usize = @intFromFloat(last * fraction);
+    return millis(sorted[index]);
+}
+
+pub fn main() !void {
+    if (builtin.os.tag != .linux or builtin.cpu.arch != .x86_64) {
+        @compileError("Initial host targets Linux x86-64");
+    }
+
+    // Image jobs share the allocator with the main thread. Leak detection
+    // remains enabled so error paths are checked during native testing.
+    var debug_allocator: std.heap.DebugAllocator(.{
+        .thread_safe = true,
+    }) = .init;
+    defer std.debug.assert(debug_allocator.deinit() == .ok);
+    const allocator = debug_allocator.allocator();
+
+    const args = try std.process.argsAlloc(allocator);
+    defer std.process.argsFree(allocator, args);
+
+    const options = (try parseArguments(args)) orelse return;
+    try run(allocator, options);
+}
+
+fn run(allocator: std.mem.Allocator, args: Arguments) !void {
+    // Configuration strings can outlive individual callbacks. Keep them in
+    // an arena that is released only after the core and worker have stopped.
+    var arena = std.heap.ArenaAllocator.init(allocator);
+    defer arena.deinit();
+    const strings = arena.allocator();
+
+    var config: script_module.Config = .{};
+    var base: []const u8 = ".";
+    if (args.script) |path| {
+        const input = try std.fs.cwd().readFileAlloc(
+            strings,
+            path,
+            1024 * 1024,
+        );
+        const parsed = try std.json.parseFromSlice(
+            script_module.Config,
+            strings,
+            input,
+            .{ .allocate = .alloc_always },
+        );
+        config = parsed.value;
+        base = std.fs.path.dirname(path) orelse ".";
+    }
+
+    // Reject invalid scripts and paths before opening a window or booting.
+    var script = try script_module.Script.init(
+        allocator,
+        strings,
+        config,
+        base,
+    );
+    defer script.deinit();
+
+    const directories = [_][]const u8{
+        "state/system",
+        "state/saves",
+        "assets/cores",
+        args.output,
+    };
+    for (directories) |path| try std.fs.cwd().makePath(path);
+
+    // Keep these objects at stable addresses: native callbacks refer to them.
+    var clock = try std.time.Timer.start();
+    var viewer = try Viewer.init(args.mute);
+    defer viewer.deinit();
+
+    var core = try Core.init(allocator, strings, args.core, &viewer, &clock);
+    defer core.deinit();
+    try core.start();
+    try viewer.configureAudio(core.av.timing.sample_rate);
+    std.log.info("Timing: {d:.6} fps, {d:.0} Hz", .{
+        core.av.timing.fps,
+        core.av.timing.sample_rate,
+    });
+
+    var writer: Observations = .{ .allocator = allocator };
+    try writer.start();
+    defer writer.deinit();
+
+    var driver: Driver = .{
+        .core = &core,
+        .writer = &writer,
+        .allocator = allocator,
+        .output = args.output,
+    };
+    defer driver.actions.deinit(allocator);
+
+    const previous_int = c.signal(c.SIGINT, onSignal);
+    const previous_term = c.signal(c.SIGTERM, onSignal);
+    defer {
+        _ = c.signal(c.SIGINT, previous_int);
+        _ = c.signal(c.SIGTERM, previous_term);
+    }
+
+    var intervals: std.ArrayList(u64) = .empty;
+    defer intervals.deinit(allocator);
+    var work: std.ArrayList(u64) = .empty;
+    defer work.deinit(allocator);
+
+    const start = clock.read();
+    var deadline = start;
+    var previous = start;
+    var frames: u64 = 0;
+    var late_frames: u64 = 0;
+
+    // Script activity never determines whether emulation advances. It only
+    // changes input state before the next normally paced core frame.
+    while (!core.quit and !interrupted.load(.monotonic)) {
+        const now = clock.read();
+        const elapsed = now - start;
+        if (args.seconds) |duration| {
+            if (asSeconds(elapsed) >= duration) break;
+        }
+        if (viewer.poll()) break;
+        if (frames != 0) try intervals.append(allocator, now - previous);
+        previous = now;
+
+        try script.tick(elapsed, &driver);
+        if (core.quit) break;
+        try core.run();
+        try viewer.configureAudio(core.av.timing.sample_rate);
+        if (core.frame.pixels.len > 0) {
+            try viewer.present(core.frame, core.av.geometry.aspect_ratio);
+        }
+
+        const fps = core.av.timing.fps;
+        if (!std.math.isFinite(fps) or fps < 1 or fps > 1000) {
+            return error.InvalidFrameRate;
+        }
+        const period: u64 = @intFromFloat(std.time.ns_per_s / fps);
+        frames += 1;
+        try work.append(allocator, clock.read() - now);
+        deadline += period;
+
+        // Normal frames sleep until their deadline. After a large stall,
+        // reset the deadline instead of fast-forwarding through lost time.
+        const after = clock.read();
+        if (deadline > after) {
+            std.Thread.sleep(deadline - after);
+        } else if (after - deadline > period) {
+            late_frames += 1;
+            deadline = after;
+        }
+    }
+
+    const elapsed = clock.read() - start;
+    if (core.frame.pixels.len != 0) try driver.observe("final.ppm");
+
+    // Only shutdown waits for file output. The live loop never joins a job.
+    core.stop();
+    writer.finish();
+    if (writer.failed) return error.ObservationWriteFailed;
+
+    std.mem.sort(u64, intervals.items, {}, std.sort.asc(u64));
+    std.mem.sort(u64, work.items, {}, std.sort.asc(u64));
+    const metrics = .{
+        .elapsed_s = asSeconds(elapsed),
+        .run_calls = frames,
+        .effective_fps = @as(f64, @floatFromInt(frames)) / asSeconds(elapsed),
+        .core_fps = core.av.timing.fps,
+        .sample_rate = core.av.timing.sample_rate,
+        .video_frames = core.video_frames,
+        .duplicate_frames = core.duplicate_frames,
+        .audio_frames = core.audio_frames,
+        .audio_peak = viewer.peak,
+        .audio_underrun_episodes = viewer.underruns,
+        .audio_queue_resets = viewer.queue_resets,
+        .audio_muted = args.mute,
+        .late_frames = late_frames,
+        .frame_interval_ms = .{
+            .median = percentile(intervals.items, 0.5),
+            .p95 = percentile(intervals.items, 0.95),
+            .max = percentile(intervals.items, 1),
+        },
+        .loop_work_ms = .{
+            .p95 = percentile(work.items, 0.95),
+            .max = percentile(work.items, 1),
+        },
+        .observations_written = writer.completed,
+        .last_frame_monotonic_ns = core.frame.captured_ns,
+        .loop_start_monotonic_ns = start,
+        .keyboard_callback = core.keyboard.callback != null,
+        .disk_interface = core.disks.set_eject_state != null,
+        .actions = driver.actions.items,
+    };
+
+    // Metrics are written after playback, so JSON and filesystem latency
+    // cannot affect the frame timings being reported.
+    const json = try std.json.Stringify.valueAlloc(
+        allocator,
+        metrics,
+        .{ .whitespace = .indent_2 },
+    );
+    defer allocator.free(json);
+
+    const path = try std.fs.path.join(
+        allocator,
+        &.{ args.output, "metrics.json" },
+    );
+    defer allocator.free(path);
+
+    var file = try std.fs.cwd().createFile(path, .{});
+    defer file.close();
+    try file.writeAll(json);
+    try file.writeAll("\n");
+
+    std.log.info(
+        "Finished: {d:.2} fps, {d} late frames, " ++
+            "{d} audio underruns; {s}",
+        .{
+            metrics.effective_fps,
+            late_frames,
+            viewer.underruns,
+            args.output,
+        },
+    );
+}
+
+test {
+    _ = @import("frame.zig");
+    _ = @import("script.zig");
+    _ = @import("observations.zig");
+}

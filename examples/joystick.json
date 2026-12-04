@@ -1,0 +1,56 @@
+{
+  "actions": [
+    {
+      "at": 3,
+      "op": "type",
+      "text": "10 POKE 56320,255:PRINT PEEK(56320) AND 31;PEEK(56321) AND 31:GOTO 10\nRUN\n"
+    },
+    {
+      "at": 17,
+      "op": "joystick",
+      "port": 2,
+      "buttons": [
+        "right",
+        "fire"
+      ],
+      "duration_ms": 800
+    },
+    {
+      "at": 17.5,
+      "op": "snapshot",
+      "name": "port-2.ppm"
+    },
+    {
+      "at": 18.5,
+      "op": "snapshot",
+      "name": "released-2.ppm"
+    },
+    {
+      "at": 20,
+      "op": "joystick",
+      "port": 1,
+      "buttons": [
+        "left"
+      ],
+      "duration_ms": 800
+    },
+    {
+      "at": 20.5,
+      "op": "snapshot",
+      "name": "port-1.ppm"
+    },
+    {
+      "at": 21.5,
+      "op": "snapshot",
+      "name": "released-1.ppm"
+    },
+    {
+      "at": 23,
+      "op": "keys",
+      "keys": [
+        "runstop"
+      ],
+      "duration_ms": 120
+    }
+  ]
+}
