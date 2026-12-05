@@ -1,7 +1,11 @@
-# C64 Zig Host
+# READY.
 
-A Commodore 64 emulator that an optional AI resident can operate. You watch
-and listen; your keyboard and gamepad don't control the C64 directly.
+An AI resident plays games, explores disks, and writes programs on a
+real-time Commodore 64 emulator.
+
+The resident sees the screen and uses the emulated keyboard, joystick, and
+disk drive. You watch and listen. The Zig host runs VICE and can also run
+without the resident.
 
 ## Quick start
 
