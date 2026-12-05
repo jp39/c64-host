@@ -41,6 +41,14 @@ All libretro calls, including disk operations, remain serialized here.
 Callbacks report errors through stored failure state so cleanup happens
 after returning from C.
 
+Video callbacks copy borrowed core pixels directly into a main-thread-owned
+history ring. The latest frame is a borrowed view of the newest ring slot;
+Core must not free that view separately. Retention defaults to ten seconds,
+with a 256 MiB pixel cap based on actual row pitch. Reset invalidates slots
+without reallocating storage. Workers receive owned copies of selected
+frames, never views into reusable slots. No second continuous history copy
+or per-frame pixel allocation is needed at stable geometry.
+
 ### Observation worker
 
 Receives owned copies of frames and filenames through a small bounded queue.
@@ -102,7 +110,7 @@ The core's video callback supplies pixels directly. A null callback buffer
 means repeat the previous image. Copies retain row pitch, format, dimensions,
 a monotonic capture timestamp, and a sequence number.
 
-Audio callbacks copy signed 16-bit stereo PCM into a five-second ring before
+Audio callbacks copy signed 16-bit stereo PCM into a 30-second ring before
 playback. Only the emulation thread touches the ring; capture requests take
 owned chronological suffixes. Muting SDL output does not mute capture.
 Changing sample rate clears the ring rather than mixing time bases.

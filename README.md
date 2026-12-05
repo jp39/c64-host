@@ -64,6 +64,12 @@ The resident uses the C64 theme by default. Change it in Pi under
 `/settings` → **Theme**. Use `/c64` to preview tool results without asking
 the model.
 
+The model can inspect recent motion with
+`observe({text:false, history_ms:2000, frames:10})`. Every delivered frame
+is retained for 10 seconds by default, within a 256 MiB pixel budget.
+Use `./scripts/c64-pi --history-ms 5000` to choose a shorter window when
+starting a new host; this does not reconfigure a host already running.
+
 ## More details
 
 - [Resident setup, other providers, and limits](docs/agent-harness.md)

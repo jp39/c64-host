@@ -2,6 +2,19 @@ const std = @import("std");
 const posix = std.posix;
 const c = @import("c.zig").c;
 const Frame = @import("frame.zig").Frame;
+const history_module = @import("history.zig");
+const History = history_module.History;
+
+const HistoryInfo = struct {
+    requested_ms: u32,
+    requested_frames: u8,
+    returned_frames: usize,
+    start_ns: u64,
+    end_ns: u64,
+    retained_start_ns: u64,
+    retained_end_ns: u64,
+    partial: bool,
+};
 const audio_module = @import("audio.zig");
 const Audio = audio_module.Audio;
 const Clip = audio_module.Clip;
@@ -15,6 +28,9 @@ pub const Request = @import("protocol.zig").Request;
 
 const Capture = struct {
     frame: Frame = .{},
+    frames: [history_module.max_frames]Frame = @splat(.{}),
+    frame_count: usize = 0,
+    history: ?HistoryInfo = null,
     audio: Clip = .{},
     snapshot_ns: u64 = 0,
     epoch: u64 = 0,
@@ -22,6 +38,7 @@ const Capture = struct {
 
     fn deinit(self: *Capture, allocator: std.mem.Allocator) void {
         self.frame.deinit(allocator);
+        for (self.frames[0..self.frame_count]) |*frame| frame.deinit(allocator);
         self.audio.deinit(allocator);
     }
 };
@@ -61,6 +78,8 @@ const Response = struct {
     clock: []const u8 = "host_monotonic_ns",
     snapshot_ns: ?u64 = null,
     image: ?ImageInfo = null,
+    images: ?[]const ImageInfo = null,
+    history: ?HistoryInfo = null,
     screen_text: ?TextInfo = null,
     audio: ?AudioInfo = null,
     @"error": ?[]const u8 = null,
@@ -78,6 +97,7 @@ pub const Server = struct {
     allocator: std.mem.Allocator,
     controller: ?*live.Controller = null,
     text_charset: ?text.Charset = null,
+    history: ?*const History = null,
     epoch: u64 = 0,
     listener: posix.socket_t = -1,
     path: ?[:0]u8 = null,
@@ -147,7 +167,38 @@ pub const Server = struct {
         var result: Capture = .{ .snapshot_ns = now_ns, .epoch = self.epoch };
         errdefer result.deinit(self.allocator);
 
-        if (request.op == .observe or request.op == .screen_text) {
+        if (request.history_ms) |ms| {
+            const ring = self.history orelse return error.HistoryUnavailable;
+            var selected: [history_module.max_frames]Frame = undefined;
+            const frames = try ring.select(
+                now_ns,
+                ms,
+                request.frames.?,
+                &selected,
+            );
+            var total: usize = 0;
+            for (frames) |source| {
+                total += source.pixels.len;
+                if (total > 32 * 1024 * 1024) return error.FrameTooLarge;
+                result.frames[result.frame_count] =
+                    try source.clone(self.allocator);
+                result.frame_count += 1;
+            }
+            const cutoff = now_ns -| (@as(u64, ms) * std.time.ns_per_ms);
+            const period: u64 = @intFromFloat(std.time.ns_per_s / ring.fps);
+            result.history = .{
+                .requested_ms = ms,
+                .requested_frames = request.frames.?,
+                .returned_frames = frames.len,
+                .start_ns = cutoff,
+                .end_ns = now_ns,
+                .retained_start_ns = ring.at(0).captured_ns,
+                .retained_end_ns = ring.latest().captured_ns,
+                .partial = now_ns < @as(u64, ms) * std.time.ns_per_ms or
+                    ring.at(0).captured_ns > cutoff + period or
+                    frames.len < request.frames.?,
+            };
+        } else if (request.op == .observe or request.op == .screen_text) {
             if (frame.pixels.len == 0) return error.NoVideoFrame;
             const too_large = frame.pixels.len > 16 * 1024 * 1024 or
                 frame.width * frame.height > 4 * 1024 * 1024;
@@ -155,7 +206,16 @@ pub const Server = struct {
             result.frame = try frame.clone(self.allocator);
         }
         const ms = try request.audioMs();
-        if (ms > 0) result.audio = try audio.snapshot(self.allocator, ms);
+        if (ms > 0) {
+            result.audio = if (request.history_ms != null)
+                try audio.window(
+                    self.allocator,
+                    now_ns -| (@as(u64, ms) * std.time.ns_per_ms),
+                    now_ns,
+                )
+            else
+                try audio.snapshot(self.allocator, ms);
+        }
         return result;
     }
 
@@ -338,6 +398,10 @@ pub const Server = struct {
         defer result.deinit(self.allocator);
         if (result.failure) |err| return self.fail(fd, request.id, err, &timer);
 
+        if (request.history_ms != null) {
+            return self.serveHistory(fd, request, &result, ms, &timer);
+        }
+
         // All encoding and socket writes happen without the mailbox lock.
         const image = if (request.op == .observe)
             png.encode(self.allocator, result.frame) catch |err| {
@@ -379,6 +443,64 @@ pub const Server = struct {
         try self.header(fd, response, &timer);
         try self.sendAll(fd, image, &timer);
         try self.sendAll(fd, sound, &timer);
+    }
+
+    fn serveHistory(
+        self: *Server,
+        fd: posix.socket_t,
+        request: Request,
+        result: *const Capture,
+        audio_ms: u32,
+        timer: *std.time.Timer,
+    ) !void {
+        var encoded: [history_module.max_frames][]u8 = @splat(&.{});
+        defer for (encoded) |bytes| self.allocator.free(bytes);
+        var infos: [history_module.max_frames]ImageInfo = undefined;
+        var total: usize = 0;
+        for (result.frames[0..result.frame_count], 0..) |frame, i| {
+            encoded[i] = png.encode(self.allocator, frame) catch |err|
+                return self.fail(fd, request.id, err, timer);
+            total += encoded[i].len;
+            infos[i] = .{
+                .byte_length = encoded[i].len,
+                .width = frame.width,
+                .height = frame.height,
+                .captured_ns = frame.captured_ns,
+                .sequence = frame.sequence,
+            };
+        }
+        const sound = if (audio_ms > 0)
+            try result.audio.wav(self.allocator)
+        else
+            try self.allocator.alloc(u8, 0);
+        defer self.allocator.free(sound);
+        if (total + sound.len > 32 * 1024 * 1024) {
+            return self.fail(fd, request.id, error.FrameTooLarge, timer);
+        }
+        var response: Response = .{
+            .id = request.id,
+            .ok = true,
+            .snapshot_ns = result.snapshot_ns,
+            .epoch = result.epoch,
+            .history = result.history,
+            .images = infos[0..result.frame_count],
+        };
+        if (sound.len > 0) response.audio = .{
+            .byte_length = sound.len,
+            .sample_rate = result.audio.sample_rate,
+            .frames = result.audio.samples.len / 2,
+            .requested_ms = audio_ms,
+            .start_ns = result.audio.startNs(),
+            .end_ns = result.audio.end_ns,
+            .duration_ns = result.audio.durationNs(),
+        };
+        // Encoding uses owned copies. Only reset-free capture time matters;
+        // the live machine may advance while this worker encodes and writes.
+        try self.header(fd, response, timer);
+        for (encoded[0..result.frame_count]) |bytes| {
+            try self.sendAll(fd, bytes, timer);
+        }
+        try self.sendAll(fd, sound, timer);
     }
 
     fn serveText(

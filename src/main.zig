@@ -96,6 +96,7 @@ const Arguments = struct {
     output: []const u8 = "captures/latest",
     seconds: ?f64 = null,
     mute: bool = false,
+    history_ms: u32 = @import("history.zig").default_ms,
 };
 
 fn parseArguments(args: []const [:0]u8) !?Arguments {
@@ -108,7 +109,7 @@ fn parseArguments(args: []const [:0]u8) !?Arguments {
                 "Usage: c64-host [--core FILE] [--script FILE] " ++
                     "[--seconds N] [--output DIR] [--socket PATH] " ++
                     "[--disks DIR] [--disk-state DIR] " ++
-                    "[--text-charset FILE] [--mute]\n",
+                    "[--text-charset FILE] [--history-ms N] [--mute]\n",
                 .{},
             );
             return null;
@@ -135,6 +136,11 @@ fn parseArguments(args: []const [:0]u8) !?Arguments {
             result.socket = value;
         } else if (std.mem.eql(u8, flag, "--text-charset")) {
             result.text_charset = value;
+        } else if (std.mem.eql(u8, flag, "--history-ms")) {
+            result.history_ms = try std.fmt.parseInt(u32, value, 10);
+            if (result.history_ms == 0 or
+                result.history_ms > @import("history.zig").max_ms)
+                return error.InvalidHistoryWindow;
         } else if (std.mem.eql(u8, flag, "--output")) {
             result.output = value;
         } else if (std.mem.eql(u8, flag, "--seconds")) {
@@ -285,7 +291,39 @@ fn run(allocator: std.mem.Allocator, args: Arguments) !void {
 
     var core = try Core.init(allocator, strings, args.core, &viewer, &clock);
     defer core.deinit();
+    core.history.milliseconds = args.history_ms;
+    // Startup can emit pixels before the core reports its frame rate.
+    // Keep only one then; reserve the full ring before the paced loop.
+    core.history.fps = 0;
     try core.start();
+    if (!std.math.isFinite(core.av.timing.fps) or
+        core.av.timing.fps < 1 or core.av.timing.fps > 1000)
+        return error.InvalidFrameRate;
+    core.history.fps = core.av.timing.fps;
+    if (core.frame.pixels.len > 0) {
+        var initial = try core.frame.clone(allocator);
+        defer initial.deinit(allocator);
+        core.frame = try core.history.append(
+            allocator,
+            initial.pixels.ptr,
+            initial.width,
+            initial.height,
+            initial.pitch,
+            initial.format,
+            initial.captured_ns,
+        );
+    } else {
+        const geometry = core.av.geometry;
+        const bpp: usize = if (core.pixel_format == 1) 4 else 2;
+        try core.history.prepare(
+            allocator,
+            geometry.base_width,
+            geometry.base_height,
+            geometry.base_width * bpp,
+            core.pixel_format,
+        );
+    }
+    capture.history = &core.history;
     try core.audio.configure(allocator, core.av.timing.sample_rate);
     try viewer.configureAudio(core.av.timing.sample_rate);
     std.log.info("Timing: {d:.6} fps, {d:.0} Hz", .{

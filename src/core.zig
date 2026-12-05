@@ -45,7 +45,9 @@ pub const Core = struct {
     system_dir: [:0]const u8,
     save_dir: [:0]const u8,
     assets_dir: [:0]const u8,
+    // Borrowed latest view; history owns the pixels.
     frame: Frame = .{},
+    history: @import("history.zig").History = .{},
     audio: Audio = .{},
     pixel_format: c_uint = 0,
     av: c.retro_system_av_info = std.mem.zeroes(c.retro_system_av_info),
@@ -156,7 +158,8 @@ pub const Core = struct {
 
     fn clearMedia(self: *Core) void {
         self.viewer.clearAudio();
-        self.frame.deinit(self.allocator);
+        self.frame = .{};
+        self.history.clear();
         self.audio.next = 0;
         self.audio.count = 0;
         self.audio.end_ns = 0;
@@ -254,7 +257,7 @@ pub const Core = struct {
 
     pub fn deinit(self: *Core) void {
         self.stop();
-        self.frame.deinit(self.allocator);
+        self.history.deinit(self.allocator);
         self.audio.deinit(self.allocator);
         self.options.deinit();
         self.unknown.deinit();
@@ -436,7 +439,7 @@ fn videoCallback(
         return;
     }
     if (data) |pixels| {
-        self.frame.update(
+        self.frame = self.history.append(
             self.allocator,
             @ptrCast(pixels),
             width,

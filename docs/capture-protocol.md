@@ -41,6 +41,70 @@ metadata, png_bytes, wav_bytes = capture(socket_path, listen=True)
 Attach the returned image/audio bytes to the model's supported media input.
 No model SDK or automatic media-to-model adapter is implemented here.
 
+## Recent visual history
+
+The host retains every delivered video frame for the last 10 seconds by
+default. Set `--history-ms N` on the host or resident launcher to change
+retention (1–30000 ms). Pixel storage is capped at 256 MiB using actual row
+pitch; unusually large frames or higher rates can shorten retention.
+The newest ring slot also serves as the latest framebuffer: history does
+not add a second continuous pixel-copy pass.
+
+Request a backward-looking interval and image count together:
+
+```json
+{"id":1,"op":"observe","history_ms":2000,"frames":10,"audio":true}
+```
+
+The emulation thread snapshots one interval ending at `snapshot_ns`.
+It copies at most 16 selected frames into an owned job; the socket worker
+encodes them without holding the mailbox lock. Selection uses the nearest
+distinct retained frames to evenly spaced timestamp targets, oldest first,
+including the newest available frame. A count of one selects the newest.
+No interpolation or artificial duplicate frames is used.
+
+History responses have `image: null`, an `images` metadata array, and a
+`history` object. After the JSON header, PNG payloads appear in array order,
+followed by optional WAV bytes. Each image has the same metadata fields
+as a single screenshot. The aggregate media limit remains 32 MiB.
+
+`history` reports `requested_ms`, `requested_frames`, `returned_frames`,
+the requested `start_ns`/`end_ns`, the ring's
+`retained_start_ns`/`retained_end_ns`, and `partial`. Startup, reset,
+geometry changes, storage limits, or too few available frames can make a
+request partial. It returns only available frames, never waits for future
+frames, and never combines reset epochs. If no frame lies in the requested
+interval it returns `NoVideoFrame`.
+
+With `audio:true`, generated PCM is selected inside the same requested
+interval. Its actual bounds are reported in `audio.start_ns` and
+`audio.end_ns`; missing samples are not padded. Audio generation and video
+delivery need not end on precisely the same nanosecond. PCM retention is
+30 seconds. Legacy `audio_ms` requests remain supported up to 5000 ms, but
+cannot be combined with history parameters.
+
+The model-facing tool accepts:
+
+```json
+{"text":false,"history_ms":2000,"frames":10}
+```
+
+It returns labeled chronological images. Short windows with a high frame
+count expose fast animation; longer windows show transitions. Text reads
+remain immediate and reject history parameters. Audio remains available
+to operator clients, not the current image-only model adapter.
+
+From the command line:
+
+```bash
+python3 scripts/capture.py --history-ms 2000 --frames 10 --audio
+```
+
+Python `capture(..., history_ms=2000, frames=10, audio=True)` returns
+`(metadata, list_of_png_bytes, wav_bytes)`; ordinary capture calls retain
+their single-PNG return shape. The TypeScript controller exposes history
+PNGs as `capture.images`; `capture.image` remains the single-image field.
+
 ## Experimental screen text
 
 The standard local build uses the 4 KiB stock C64 character ROM in
@@ -176,7 +240,7 @@ on every sample; host stalls can introduce gaps in wall time that this
 continuous emulator-sample window does not describe. SDL queue latency does
 not affect the captured PCM.
 
-The ring retains five seconds at the current sample rate. A request returns
+The PCM ring retains 30 seconds at the current sample rate. A request returns
 the available suffix, which can be shorter during startup or after a rate
 change. Check `frames` and `duration_ns`, not just `requested_ms`. A rate
 change clears the ring rather than mixing sample rates. If no samples exist,

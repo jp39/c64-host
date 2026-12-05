@@ -1,6 +1,6 @@
 const std = @import("std");
 
-pub const max_ms = 5000;
+pub const max_ms = @import("history.zig").max_ms;
 
 /// An owned, chronological stereo PCM window, independent of the live ring.
 pub const Clip = struct {
@@ -95,6 +95,39 @@ pub const Audio = struct {
         self.end_ns = end_ns;
     }
 
+    /// Select generated samples inside one shared host-clock interval.
+    /// Missing early samples remain missing; never pad or invent sound.
+    pub fn window(
+        self: Audio,
+        allocator: std.mem.Allocator,
+        start_ns: u64,
+        end_ns: u64,
+    ) !Clip {
+        if (end_ns <= start_ns) return error.InvalidAudioWindow;
+        if (self.count == 0) return error.NoAudioSamples;
+        const skip_ns = self.end_ns -| end_ns;
+        const skip_wanted = (skip_ns * self.sample_rate +
+            std.time.ns_per_s - 1) / std.time.ns_per_s;
+        const skip_frames = @min(self.count / 2, skip_wanted);
+        const clip_end = self.end_ns -|
+            (skip_frames * std.time.ns_per_s / self.sample_rate);
+        const wanted_frames = (clip_end -| start_ns) * self.sample_rate /
+            std.time.ns_per_s;
+        const length = @min(self.count / 2 - skip_frames, wanted_frames) * 2;
+        if (length == 0) return error.NoAudioSamples;
+        const samples = try allocator.alloc(i16, length);
+        const start = (self.next + self.samples.len - skip_frames * 2 -
+            length) % self.samples.len;
+        const first = @min(length, self.samples.len - start);
+        @memcpy(samples[0..first], self.samples[start..][0..first]);
+        @memcpy(samples[first..], self.samples[0 .. length - first]);
+        return .{
+            .samples = samples,
+            .sample_rate = self.sample_rate,
+            .end_ns = clip_end,
+        };
+    }
+
     pub fn snapshot(
         self: Audio,
         allocator: std.mem.Allocator,
@@ -159,6 +192,23 @@ test "audio wraps, truncates early windows, owns copies, and encodes WAV" {
     );
     try std.testing.expectEqual(@as(i16, -32768), early.samples[0]);
     try std.testing.expectEqual(ring.samples.len, ring.count);
+
+    // A shared interval may end before the newest generated PCM batch.
+    var aligned = try ring.window(
+        allocator,
+        2 * std.time.ns_per_s - 2 * std.time.ns_per_ms,
+        2 * std.time.ns_per_s - std.time.ns_per_ms,
+    );
+    defer aligned.deinit(allocator);
+    try std.testing.expectEqualSlices(
+        i16,
+        large[large.len - 32 .. large.len - 16],
+        aligned.samples,
+    );
+    try std.testing.expectEqual(
+        2 * std.time.ns_per_s - std.time.ns_per_ms,
+        aligned.end_ns,
+    );
 
     try ring.configure(allocator, 48000);
     try std.testing.expectEqual(@as(usize, 0), ring.count);
