@@ -52,7 +52,8 @@ Then launch the resident:
 
 In Pi, use `/login` to sign in and `/model` to choose an image-capable
 model. Enter a task when ready. Use `/logout` to sign out. Exiting Pi
-leaves the C64 running.
+leaves the C64 running. Reopen a conversation with
+`./scripts/c64-pi --resume`.
 
 The resident uses the C64 theme by default. Change it in Pi under
 `/settings` → **Theme**. Use `/c64` to preview tool results without asking
