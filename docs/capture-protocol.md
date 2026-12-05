@@ -63,7 +63,8 @@ The worker matches 8×8 tiles from the default 384×272 bordered PAL frame
 against both stock font banks. It finds the background by pixel frequency,
 allows a different ink color per cell, and recognizes reversed glyphs. A
 blinking block cursor reads as a space. Unmatched or ambiguous cells are
-`~`; non-ASCII symbols are not decoded. Blank screens, unsupported geometry,
+`~`; non-ASCII symbols are not decoded. Exact ROM graphics also return
+`~`, but do not count as recognition failures. Blank screens, unsupported geometry,
 or too many unmatched tiles return an error. This is pixel recognition, not
 a VIC-II mode check: sprites, custom fonts, split screens, and bitmap
 graphics can obscure text or look like it. Use `observe` for screenshots
