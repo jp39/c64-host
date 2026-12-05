@@ -55,12 +55,13 @@ model. Enter a task when ready. Use `/logout` to sign out. Exiting Pi
 leaves the C64 running.
 
 The resident uses the C64 theme by default. Change it in Pi under
-`/settings` → **Theme**.
+`/settings` → **Theme**. Use `/c64` to preview tool results without asking
+the model.
 
 ## More details
 
 - [Resident setup, other providers, and limits](docs/agent-harness.md)
-- [Screen and sound capture](docs/capture-protocol.md)
+- [Screen, text, and sound capture](docs/capture-protocol.md)
 - [Live controls and disk handling](docs/live-controls.md)
 - [Architecture](docs/architecture.md) and [test results](docs/results.md)
 - [Development checks](AGENTS.md)

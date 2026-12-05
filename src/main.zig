@@ -5,6 +5,7 @@ const Core = @import("core.zig").Core;
 const Viewer = @import("viewer.zig").Viewer;
 const Observations = @import("observations.zig").Observations;
 const CaptureServer = @import("capture.zig").Server;
+const screen_text = @import("screen_text.zig");
 const script_module = @import("script.zig");
 const Catalog = @import("disks.zig").Catalog;
 const Controller = @import("live.zig").Controller;
@@ -89,6 +90,7 @@ const Arguments = struct {
     core: []const u8 = "assets/cores/vice_x64sc_libretro.so",
     script: ?[]const u8 = null,
     socket: ?[]const u8 = null,
+    text_charset: ?[]const u8 = null,
     disks: ?[]const u8 = null,
     disk_state: []const u8 = "state/disks",
     output: []const u8 = "captures/latest",
@@ -105,7 +107,8 @@ fn parseArguments(args: []const [:0]u8) !?Arguments {
             std.debug.print(
                 "Usage: c64-host [--core FILE] [--script FILE] " ++
                     "[--seconds N] [--output DIR] [--socket PATH] " ++
-                    "[--disks DIR] [--disk-state DIR] [--mute]\n",
+                    "[--disks DIR] [--disk-state DIR] " ++
+                    "[--text-charset FILE] [--mute]\n",
                 .{},
             );
             return null;
@@ -130,6 +133,8 @@ fn parseArguments(args: []const [:0]u8) !?Arguments {
             result.disk_state = value;
         } else if (std.mem.eql(u8, flag, "--socket")) {
             result.socket = value;
+        } else if (std.mem.eql(u8, flag, "--text-charset")) {
+            result.text_charset = value;
         } else if (std.mem.eql(u8, flag, "--output")) {
             result.output = value;
         } else if (std.mem.eql(u8, flag, "--seconds")) {
@@ -181,12 +186,50 @@ pub fn main() !void {
     try run(allocator, options);
 }
 
+fn readTextCharset(
+    allocator: std.mem.Allocator,
+    path: []const u8,
+) !screen_text.Charset {
+    const rom = try std.fs.cwd().readFileAlloc(
+        allocator,
+        path,
+        screen_text.rom_size,
+    );
+    defer allocator.free(rom);
+    return screen_text.Charset.fromRom(rom);
+}
+
+fn loadTextCharset(
+    allocator: std.mem.Allocator,
+    args: Arguments,
+) !?screen_text.Charset {
+    if (args.socket == null) {
+        if (args.text_charset != null) return error.TextCharsetRequiresSocket;
+        return null;
+    }
+    if (args.text_charset) |path| return try readTextCharset(allocator, path);
+
+    // Reuse the local ROM in the pinned VICE checkout without copying or
+    // embedding it. A core installed on its own can still serve screenshots.
+    const path = "vendor/vice-libretro/vice/data/C64/chargen-901225-01.bin";
+    return readTextCharset(allocator, path) catch |err| {
+        if (err != error.FileNotFound) {
+            std.log.warn("Screen text disabled: default charset: {s}", .{
+                @errorName(err),
+            });
+        }
+        return null;
+    };
+}
+
 fn run(allocator: std.mem.Allocator, args: Arguments) !void {
     // Configuration strings can outlive individual callbacks. Keep them in
     // an arena that is released only after the core and worker have stopped.
     var arena = std.heap.ArenaAllocator.init(allocator);
     defer arena.deinit();
     const strings = arena.allocator();
+
+    const charset = try loadTextCharset(allocator, args);
 
     var config: script_module.Config = .{};
     var base: []const u8 = ".";
@@ -247,6 +290,7 @@ fn run(allocator: std.mem.Allocator, args: Arguments) !void {
     var capture: CaptureServer = .{
         .allocator = allocator,
         .controller = &controller,
+        .text_charset = charset,
     };
     if (args.socket) |path| try capture.start(path);
     defer capture.deinit();

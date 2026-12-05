@@ -41,6 +41,34 @@ metadata, png_bytes, wav_bytes = capture(socket_path, listen=True)
 Attach the returned image/audio bytes to the model's supported media input.
 No model SDK or automatic media-to-model adapter is implemented here.
 
+## Experimental screen text
+
+The standard local build uses the 4 KiB stock C64 character ROM in
+`vendor/vice-libretro/vice/data/C64/chargen-901225-01.bin` when the host
+starts from the repository root with a control socket. The ROM supplies
+bitmap templates, not emulator memory; it is not embedded in the host or
+committed to the repository.
+
+If that file is unavailable, screenshots still work and the text request
+returns `ScreenTextDisabled`. To supply a different local ROM file, start
+the host with `--text-charset /path/to/chargen`.
+
+`{"id":1,"op":"screen_text"}` returns JSON only. The `screen_text` object
+contains `rows` (25 strings of 40 ASCII characters, with spaces retained),
+`unknown_cells`, `captured_ns`, and `sequence`. The usual response
+`snapshot_ns` and `epoch` apply. From Python, use
+`Controller(socket_path).screen_text()["screen_text"]`.
+
+The worker matches 8×8 tiles from the default 384×272 bordered PAL frame
+against both stock font banks. It finds the background by pixel frequency,
+allows a different ink color per cell, and recognizes reversed glyphs. A
+blinking block cursor reads as a space. Unmatched or ambiguous cells are
+`~`; non-ASCII symbols are not decoded. Blank screens, unsupported geometry,
+or too many unmatched tiles return an error. This is pixel recognition, not
+a VIC-II mode check: sprites, custom fonts, split screens, and bitmap
+graphics can obscure text or look like it. Use `observe` for screenshots
+when the result is incomplete or uncertain.
+
 ## Request framing
 
 Transport: local Unix-domain stream socket, explicitly enabled by
@@ -59,8 +87,9 @@ rejected. Only the first line is processed; pipelining is not supported.
 
 - `version`: optional; defaults to 1. Only version 1 is supported.
 - `id`: required unsigned 64-bit integer, echoed in the response.
-- `op`: required, `observe` or `listen` for media requests. See the live
-  control document for other operations on this socket.
+- `op`: required. `observe` and `listen` return media; `screen_text` returns
+  text only and accepts no additional parameters. See the live control
+  document for other operations on this socket.
 - `audio_ms`: optional integer or null. Omitted/null defaults to 0 for
   `observe` and 3000 for `listen`. Maximum 5000; `listen` requires at least 1.
 
@@ -201,6 +230,9 @@ suppressed and the core starts producing fresh output.
 # Requires the built VICE core. Uses SDL dummy drivers, about 32 s each.
 python3 scripts/test-capture.py
 python3 scripts/test-capture.py --mute
+
+# Also needs c1541 from standalone VICE and the local VICE checkout.
+python3 scripts/test-screen-text.py
 ```
 
 The integration check validates PNG chunk checksums and DEFLATE decoding,

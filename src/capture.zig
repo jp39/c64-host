@@ -6,6 +6,7 @@ const audio_module = @import("audio.zig");
 const Audio = audio_module.Audio;
 const Clip = audio_module.Clip;
 const png = @import("png.zig");
+const text = @import("screen_text.zig");
 const live = @import("live.zig");
 const disks = @import("disks.zig");
 const Command = @import("input.zig").Command;
@@ -34,6 +35,13 @@ const ImageInfo = struct {
     sequence: u64,
 };
 
+const TextInfo = struct {
+    rows: [text.lines][text.columns]u8,
+    unknown_cells: usize,
+    captured_ns: u64,
+    sequence: u64,
+};
+
 const AudioInfo = struct {
     mime_type: []const u8 = "audio/wav",
     byte_length: usize,
@@ -53,6 +61,7 @@ const Response = struct {
     clock: []const u8 = "host_monotonic_ns",
     snapshot_ns: ?u64 = null,
     image: ?ImageInfo = null,
+    screen_text: ?TextInfo = null,
     audio: ?AudioInfo = null,
     @"error": ?[]const u8 = null,
     epoch: ?u64 = null,
@@ -67,6 +76,7 @@ const Response = struct {
 pub const Server = struct {
     allocator: std.mem.Allocator,
     controller: ?*live.Controller = null,
+    text_charset: ?text.Charset = null,
     epoch: u64 = 0,
     listener: posix.socket_t = -1,
     path: ?[:0]u8 = null,
@@ -135,7 +145,7 @@ pub const Server = struct {
         var result: Capture = .{ .snapshot_ns = now_ns, .epoch = self.epoch };
         errdefer result.deinit(self.allocator);
 
-        if (request.op == .observe) {
+        if (request.op == .observe or request.op == .screen_text) {
             if (frame.pixels.len == 0) return error.NoVideoFrame;
             const too_large = frame.pixels.len > 16 * 1024 * 1024 or
                 frame.width * frame.height > 4 * 1024 * 1024;
@@ -311,8 +321,10 @@ pub const Server = struct {
         request.validate() catch |err| {
             return self.fail(fd, request.id, err, &timer);
         };
-        if (request.op != .observe and request.op != .listen) {
-            return self.control(fd, request, &timer);
+        switch (request.op) {
+            .observe, .listen => {},
+            .screen_text => return self.serveText(fd, request, &timer),
+            else => return self.control(fd, request, &timer),
         }
         const ms = request.audioMs() catch |err| {
             return self.fail(fd, request.id, err, &timer);
@@ -365,6 +377,39 @@ pub const Server = struct {
         try self.header(fd, response, &timer);
         try self.sendAll(fd, image, &timer);
         try self.sendAll(fd, sound, &timer);
+    }
+
+    fn serveText(
+        self: *Server,
+        fd: posix.socket_t,
+        request: Request,
+        timer: *std.time.Timer,
+    ) !void {
+        const charset = if (self.text_charset) |*value| value else {
+            return self.fail(fd, request.id, error.ScreenTextDisabled, timer);
+        };
+        var result = self.capture(request, timer) catch |err| {
+            return self.fail(fd, request.id, err, timer);
+        };
+        defer result.deinit(self.allocator);
+        if (result.failure) |err| return self.fail(fd, request.id, err, timer);
+
+        // Work from the owned frame on the socket worker, like PNG encoding.
+        const screen = charset.recognize(result.frame) catch |err| {
+            return self.fail(fd, request.id, err, timer);
+        };
+        try self.header(fd, .{
+            .id = request.id,
+            .ok = true,
+            .snapshot_ns = result.snapshot_ns,
+            .epoch = result.epoch,
+            .screen_text = .{
+                .rows = screen.rows,
+                .unknown_cells = screen.unknown_cells,
+                .captured_ns = result.frame.captured_ns,
+                .sequence = result.frame.sequence,
+            },
+        }, timer);
     }
 
     fn control(

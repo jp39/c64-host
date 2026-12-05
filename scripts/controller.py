@@ -33,6 +33,10 @@ class Controller:
         return capture(self.socket_path, audio_ms=audio_ms,
                        request_id=self.request_id)
 
+    def screen_text(self):
+        """Read the fixed-width text grid and frame metadata, if enabled."""
+        return self._request("screen_text")
+
     def listen(self, audio_ms=3000):
         self.request_id += 1
         return capture(self.socket_path, audio_ms=audio_ms, listen=True,

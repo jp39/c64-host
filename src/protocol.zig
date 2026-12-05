@@ -4,6 +4,7 @@ const audio = @import("audio.zig");
 pub const Op = enum {
     observe,
     listen,
+    screen_text,
     list_disks,
     status,
     command_status,
@@ -59,7 +60,7 @@ pub const Request = struct {
         };
         const allowed: []const []const u8 = switch (self.op) {
             .observe, .listen => &.{"audio_ms"},
-            .list_disks, .status => &.{},
+            .screen_text, .list_disks, .status => &.{},
             .command_status, .eject_disk, .reset => &.{"command_id"},
             .type => &.{ "command_id", "text" },
             .keys => &.{
