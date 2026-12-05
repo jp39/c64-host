@@ -9,6 +9,7 @@ pub const Frame = struct {
     pitch: usize = 0,
     format: c_uint = 0,
     captured_ns: u64 = 0,
+    sequence: u64 = 0,
 
     pub fn update(
         self: *Frame,
@@ -37,6 +38,7 @@ pub const Frame = struct {
         self.pitch = pitch;
         self.format = format;
         self.captured_ns = now_ns;
+        self.sequence += 1;
     }
 
     pub fn clone(self: Frame, allocator: std.mem.Allocator) !Frame {
@@ -132,6 +134,8 @@ test "owned pixels, padded rows, and three negotiated pixel formats" {
     try frame.update(allocator, &.{ 0, 124 }, 1, 1, 2, 0, 44);
     try std.testing.expectEqual([3]u8{ 255, 0, 0 }, frame.rgb(0, 0));
     try std.testing.expectEqual(@as(u64, 42), copy.captured_ns);
+    try std.testing.expectEqual(@as(u64, 1), copy.sequence);
+    try std.testing.expectEqual(@as(u64, 3), frame.sequence);
 
     try std.testing.expectError(
         error.InvalidFrame,

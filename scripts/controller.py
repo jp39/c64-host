@@ -1,0 +1,113 @@
+"""Controller SDK without model providers, shell tools, or auto retries."""
+
+import json
+import time
+import uuid
+
+if __package__:
+    from .capture import CaptureError, RemoteError, capture, request
+else:
+    from capture import CaptureError, RemoteError, capture, request
+
+
+class CommandUncertain(RuntimeError):
+    """The command may have executed; query its ID before making decisions."""
+
+    def __init__(self, command_id):
+        self.command_id = command_id
+        super().__init__(f"Outcome uncertain for command {command_id}")
+
+
+class Controller:
+    def __init__(self, socket_path="state/host.sock"):
+        self.socket_path = socket_path
+        self.request_id = 0
+
+    def _request(self, op, **parameters):
+        self.request_id += 1
+        return request(self.socket_path, op, request_id=self.request_id,
+                       **parameters)[0]
+
+    def observe(self, audio_ms=0):
+        self.request_id += 1
+        return capture(self.socket_path, audio_ms=audio_ms,
+                       request_id=self.request_id)
+
+    def listen(self, audio_ms=3000):
+        self.request_id += 1
+        return capture(self.socket_path, audio_ms=audio_ms, listen=True,
+                       request_id=self.request_id)
+
+    def disks(self):
+        return self._request("list_disks")["disks"]
+
+    def status(self):
+        return self._request("status")["state"]
+
+    def command_status(self, command_id):
+        return self._request("command_status", command_id=command_id)
+
+    def command(self, op, *, wait=True, command_id=None, **parameters):
+        token = command_id or uuid.uuid4().hex
+        try:
+            receipt = self._request(op, command_id=token, **parameters)
+        except RemoteError:
+            raise  # Explicit rejection, not an ambiguous transport failure.
+        except (OSError, CaptureError, json.JSONDecodeError) as error:
+            raise CommandUncertain(token) from error
+        if not wait:
+            return receipt
+        try:
+            return self.wait_applied(token)
+        except RemoteError:
+            raise
+        except (OSError, CaptureError, json.JSONDecodeError) as error:
+            raise CommandUncertain(token) from error
+
+    def wait_applied(self, command_id, timeout=5):
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            receipt = self.command_status(command_id)
+            outcome = receipt["command"]
+            if outcome["status"] == "failed":
+                raise RemoteError(outcome["error"])
+            if outcome["status"] == "applied":
+                return receipt
+            time.sleep(0.02)
+        raise CommandUncertain(command_id)
+
+    def wait_typing(self, timeout=90):
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            if not self.status()["typing"]:
+                return
+            time.sleep(0.04)
+        raise TimeoutError("Typing did not finish; inspect or cancel it")
+
+    def type(self, text, *, wait=True):
+        receipt = self.command("type", text=text, wait=wait)
+        if wait:
+            self.wait_typing()
+        return receipt
+
+    def keys(self, *, down=(), up=(), duration_ms=1000, release_all=False):
+        parameters = dict(down=list(down), up=list(up),
+                          release_all=release_all)
+        if down:
+            parameters["duration_ms"] = duration_ms
+        return self.command("keys", **parameters)
+
+    def joystick(self, port, buttons=(), *, duration_ms=1000):
+        parameters = dict(port=port, buttons=list(buttons))
+        if buttons:
+            parameters["duration_ms"] = duration_ms
+        return self.command("joystick", **parameters)
+
+    def insert_disk(self, disk_id, *, readonly=False):
+        return self.command("insert_disk", disk_id=disk_id, readonly=readonly)
+
+    def eject_disk(self):
+        return self.command("eject_disk")
+
+    def reset(self):
+        return self.command("reset")

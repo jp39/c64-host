@@ -164,6 +164,23 @@ pub const Viewer = struct {
         }
     }
 
+    pub fn clearVideo(self: *Viewer) !void {
+        _ = self.api.SDL_SetRenderDrawColor(self.renderer, 0, 0, 0, 255);
+        if (self.api.SDL_RenderClear(self.renderer) != 0) {
+            return self.failure();
+        }
+        self.api.SDL_RenderPresent(self.renderer);
+    }
+
+    pub fn clearAudio(self: *Viewer) void {
+        if (self.audio_device != 0) {
+            self.api.SDL_PauseAudioDevice(self.audio_device, 1);
+            self.api.SDL_ClearQueuedAudio(self.audio_device);
+        }
+        self.audio_started = false;
+        self.was_empty = false;
+    }
+
     /// Process window lifecycle only; human keys and gamepads are ignored.
     pub fn poll(self: *Viewer) bool {
         var event: c.SDL_Event = undefined;

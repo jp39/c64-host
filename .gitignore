@@ -3,9 +3,15 @@
 /zig-out/
 /vendor/
 /assets/
+/disks/
 /state/
 /captures/
 /core
 /core.[0-9]*
 .env
 .env.*
+__pycache__/
+*.swp
+*.swo
+/node_modules/
+/dist/

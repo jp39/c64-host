@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build the core independently of the Python reference repository.
+# Build the pinned VICE core locally for this host.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 

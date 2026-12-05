@@ -1,0 +1,281 @@
+const std = @import("std");
+const Command = @import("input.zig").Command;
+const Input = @import("input.zig").Input;
+const Catalog = @import("disks.zig").Catalog;
+
+pub const Outcome = struct {
+    status: enum { accepted, applied, failed },
+    applied_ns: ?u64 = null,
+    @"error": ?[]const u8 = null,
+};
+
+pub const State = struct {
+    now_ns: u64 = 0,
+    epoch: u64 = 0,
+    typing: bool = false,
+    inserted_disk_id: ?[]const u8 = null,
+};
+
+const Record = struct {
+    token: [32]u8,
+    command: Command,
+    outcome: Outcome = .{ .status = .accepted },
+    serial: u64,
+};
+
+/// The network worker only submits owned commands and copies receipts.
+/// The main thread alone owns input timing and invokes the core driver.
+pub const Controller = struct {
+    catalog: *const Catalog,
+    mutex: std.Thread.Mutex = .{},
+    records: [128]?Record = @splat(null),
+    queue: [32]usize = undefined,
+    queued: usize = 0,
+    serial: u64 = 0,
+    input: Input = .{},
+    state: State = .{},
+    owns_controls: bool = false,
+
+    pub fn submit(
+        self: *Controller,
+        token: []const u8,
+        command: Command,
+    ) !Outcome {
+        try validateToken(token);
+        self.mutex.lock();
+        defer self.mutex.unlock();
+        if (self.find(token)) |index| {
+            const record = self.records[index].?;
+            if (!std.meta.eql(record.command, command)) {
+                return error.CommandIdConflict;
+            }
+            return record.outcome;
+        }
+        if (self.queued == self.queue.len) return error.CommandQueueFull;
+
+        // Reuse the oldest terminal receipt, never an unapplied command.
+        var slot: ?usize = null;
+        var oldest: u64 = std.math.maxInt(u64);
+        for (self.records, 0..) |maybe, i| {
+            const record = maybe orelse {
+                slot = i;
+                break;
+            };
+            if (record.outcome.status != .accepted and record.serial < oldest) {
+                oldest = record.serial;
+                slot = i;
+            }
+        }
+        const index = slot orelse return error.CommandHistoryFull;
+        self.serial += 1;
+        self.records[index] = .{
+            .token = token[0..32].*,
+            .command = command,
+            .serial = self.serial,
+        };
+        self.queue[self.queued] = index;
+        self.queued += 1;
+        return self.records[index].?.outcome;
+    }
+
+    fn find(self: *Controller, token: []const u8) ?usize {
+        for (self.records, 0..) |maybe, i| {
+            if (maybe) |record| {
+                if (std.mem.eql(u8, &record.token, token)) return i;
+            }
+        }
+        return null;
+    }
+
+    pub fn outcome(self: *Controller, token: []const u8) !Outcome {
+        try validateToken(token);
+        self.mutex.lock();
+        defer self.mutex.unlock();
+        const index = self.find(token) orelse return error.UnknownCommand;
+        return self.records[index].?.outcome;
+    }
+
+    pub fn status(self: *Controller) State {
+        self.mutex.lock();
+        defer self.mutex.unlock();
+        return self.state;
+    }
+
+    pub fn service(
+        self: *Controller,
+        script: anytype,
+        driver: anytype,
+        now: u64,
+    ) !void {
+        // Input expiry must run even when a client holds the receipt mutex.
+        if (self.owns_controls) try self.input.tick(now, driver);
+        if (!self.mutex.tryLock()) return;
+        defer self.mutex.unlock();
+        self.state.now_ns = now;
+        self.state.typing = self.input.typing;
+        if (self.queued == 0) return;
+
+        const index = self.queue[0];
+        std.mem.copyForwards(
+            usize,
+            self.queue[0 .. self.queued - 1],
+            self.queue[1..self.queued],
+        );
+        self.queued -= 1;
+        const command = self.records[index].?.command;
+        self.apply(command, script, driver, now) catch |err| {
+            self.records[index].?.outcome = .{
+                .status = .failed,
+                .applied_ns = now,
+                .@"error" = @errorName(err),
+            };
+            return;
+        };
+        self.records[index].?.outcome = .{
+            .status = .applied,
+            .applied_ns = now,
+        };
+        self.state.typing = self.input.typing;
+    }
+
+    fn apply(
+        self: *Controller,
+        command: Command,
+        script: anytype,
+        driver: anytype,
+        now: u64,
+    ) !void {
+        if (!self.owns_controls) {
+            try script.cancelControls(driver);
+            self.owns_controls = true;
+        }
+        switch (command.kind) {
+            .type, .keys, .joystick => try self.input.apply(
+                command,
+                now,
+                driver,
+            ),
+            .insert_disk => {
+                self.state.inserted_disk_id = null;
+                try driver.insertDisk(
+                    self.catalog.path(command.disk),
+                    command.readonly,
+                );
+                self.state.inserted_disk_id =
+                    self.catalog.infos.items[command.disk].id;
+            },
+            .eject_disk => {
+                try driver.ejectDisk();
+                self.state.inserted_disk_id = null;
+            },
+            .reset => {
+                try self.input.clear(driver);
+                try driver.reset();
+                self.state.epoch += 1;
+            },
+        }
+    }
+};
+
+fn validateToken(token: []const u8) !void {
+    if (token.len != 32) return error.InvalidCommandId;
+    for (token) |char| {
+        if (!std.ascii.isDigit(char) and !(char >= 'a' and char <= 'f')) {
+            return error.InvalidCommandId;
+        }
+    }
+}
+
+const FakeDriver = struct {
+    keys: [512]bool = @splat(false),
+    pads: [2]u16 = .{ 0, 0 },
+    resets: usize = 0,
+    fail_reset: bool = false,
+    pub fn setKeys(self: *FakeDriver, keys: [512]bool) !void {
+        self.keys = keys;
+    }
+    pub fn setPad(self: *FakeDriver, port: usize, mask: u16) void {
+        self.pads[port] = mask;
+    }
+    pub fn insertDisk(_: *FakeDriver, _: [:0]const u8, _: bool) !void {}
+    pub fn ejectDisk(_: *FakeDriver) !void {}
+    pub fn reset(self: *FakeDriver) !void {
+        if (self.fail_reset) return error.ResetFailed;
+        self.resets += 1;
+    }
+};
+
+const FakeScript = struct {
+    cancelled: bool = false,
+    pub fn cancelControls(self: *FakeScript, driver: anytype) !void {
+        self.cancelled = true;
+        try driver.setKeys(@splat(false));
+        driver.setPad(0, 0);
+        driver.setPad(1, 0);
+    }
+};
+
+test "main-thread application, reset, failures, and nonwaiting expiry" {
+    var catalog = try Catalog.init(std.testing.allocator, null, "unused");
+    defer catalog.deinit();
+    var controller: Controller = .{ .catalog = &catalog };
+    var driver: FakeDriver = .{};
+    var script: FakeScript = .{};
+    const first = "11111111111111111111111111111111";
+    var press: Command = .{ .kind = .keys, .duration_ms = 100 };
+    press.down['a'] = true;
+    _ = try controller.submit(first, press);
+    try controller.service(&script, &driver, 0);
+    try std.testing.expect(script.cancelled and driver.keys['a']);
+    const applied = try controller.outcome(first);
+    try std.testing.expectEqual(.applied, applied.status);
+    _ = try controller.submit(first, press);
+    try std.testing.expectEqual(@as(usize, 0), controller.queued);
+
+    controller.mutex.lock();
+    try controller.service(&script, &driver, 200000000);
+    controller.mutex.unlock();
+    try std.testing.expect(!driver.keys['a']);
+
+    const reset = "22222222222222222222222222222222";
+    _ = try controller.submit(reset, .{ .kind = .reset });
+    try controller.service(&script, &driver, 300000000);
+    try std.testing.expectEqual(@as(usize, 1), driver.resets);
+    try std.testing.expectEqual(@as(u64, 1), controller.status().epoch);
+    driver.fail_reset = true;
+    const failed = "33333333333333333333333333333333";
+    _ = try controller.submit(failed, .{ .kind = .reset });
+    try controller.service(&script, &driver, 400000000);
+    const outcome = try controller.outcome(failed);
+    try std.testing.expectEqual(.failed, outcome.status);
+    try std.testing.expectEqualStrings("ResetFailed", outcome.@"error".?);
+}
+
+test "bounded queue, receipts, and idempotent command IDs" {
+    var catalog = try Catalog.init(std.testing.allocator, null, "unused");
+    defer catalog.deinit();
+    var controller: Controller = .{ .catalog = &catalog };
+    const token = "0123456789abcdef0123456789abcdef";
+    const command: Command = .{ .kind = .reset };
+    _ = try controller.submit(token, command);
+    _ = try controller.submit(token, command);
+    try std.testing.expectEqual(@as(usize, 1), controller.queued);
+    try std.testing.expectError(
+        error.CommandIdConflict,
+        controller.submit(token, .{ .kind = .eject_disk }),
+    );
+    try std.testing.expectError(
+        error.InvalidCommandId,
+        controller.outcome("bad"),
+    );
+
+    for (0..31) |i| {
+        var id: [32]u8 = undefined;
+        _ = try std.fmt.bufPrint(&id, "{x:0>32}", .{i});
+        _ = try controller.submit(&id, command);
+    }
+    try std.testing.expectError(
+        error.CommandQueueFull,
+        controller.submit("ffffffffffffffffffffffffffffffff", command),
+    );
+}

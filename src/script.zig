@@ -75,13 +75,13 @@ pub fn seconds(value: f64) !u64 {
 pub fn keyCode(name: []const u8) !usize {
     // Libretro keys follow SDL 1.2 symbols, not SDL2 event key codes.
     const aliases = .{
-        .{ "return", 13 }, .{ "runstop", 27 },  .{ "restore", 280 },
-        .{ "delete", 8 },  .{ "home", 278 },    .{ "up", 273 },
-        .{ "down", 274 },  .{ "right", 275 },   .{ "left", 276 },
-        .{ "shift", 304 }, .{ "commodore", 9 }, .{ "ctrl", 306 },
-        .{ "space", 32 },  .{ "f1", 282 },      .{ "f2", 283 },
-        .{ "f3", 284 },    .{ "f4", 285 },      .{ "f5", 286 },
-        .{ "f6", 287 },    .{ "f7", 288 },      .{ "f8", 289 },
+        .{ "return", 13 }, .{ "runstop", 27 },    .{ "restore", 280 },
+        .{ "delete", 8 },  .{ "home", 278 },      .{ "up", 273 },
+        .{ "down", 274 },  .{ "right", 275 },     .{ "left", 276 },
+        .{ "shift", 304 }, .{ "commodore", 306 }, .{ "ctrl", 9 },
+        .{ "space", 32 },  .{ "f1", 282 },        .{ "f2", 283 },
+        .{ "f3", 284 },    .{ "f4", 285 },        .{ "f5", 286 },
+        .{ "f6", 287 },    .{ "f7", 288 },        .{ "f8", 289 },
     };
     inline for (aliases) |entry| {
         if (std.mem.eql(u8, name, entry[0])) return entry[1];
@@ -97,22 +97,53 @@ pub fn textKeys(character: u8) ![512]bool {
     var result: [512]bool = @splat(false);
     if (character == '\n' or character == '\r') {
         result[13] = true;
-    } else {
-        // Translate text through the configured US symbolic keyboard map.
-        // Lowercase host key symbols intentionally yield C64 uppercase.
-        const shifted = "!@#$%^&*()_+{}:\"<>?~";
-        const physical = "1234567890-=[];',./`";
-        if (std.mem.indexOfScalar(u8, shifted, character)) |index| {
-            result[304] = true;
-            result[physical[index]] = true;
-        } else {
-            result[try keyCode(&.{character})] = true;
-        }
+        return result;
     }
+    if (character < 0x20 or character > 0x7e) return error.UnknownKey;
+
+    // Use libretro's built-in C64 positional map (retrodep/arch_keymap.c),
+    // not VICE's desktop sdl_pos.vkm. In this map backslash produces '=';
+    // ':' is unshifted and '[' is Shift+':'. Letters yield C64 uppercase.
+    // ASCII-only aliases below stand in for C64 symbols and graphics.
+    const map = switch (character) {
+        ':' => .{ ';', false },
+        '[' => .{ ';', true },
+        ';' => .{ '\'', false },
+        ']' => .{ '\'', true },
+        '@' => .{ '[', false },
+        '*' => .{ ']', false },
+        '+' => .{ '-', false },
+        '-' => .{ '=', false },
+        '=' => .{ '\\', false },
+        '!' => .{ '1', true },
+        '"' => .{ '2', true },
+        '#' => .{ '3', true },
+        '$' => .{ '4', true },
+        '%' => .{ '5', true },
+        '&' => .{ '6', true },
+        '\'' => .{ '7', true },
+        '(' => .{ '8', true },
+        ')' => .{ '9', true },
+        '<' => .{ ',', true },
+        '>' => .{ '.', true },
+        '?' => .{ '/', true },
+        '`' => .{ 96, false }, // C64 left-arrow symbol
+        '\\' => .{ @as(usize, 277), false }, // Insert -> C64 pound
+        '^' => .{ 127, false }, // Delete -> C64 up-arrow symbol
+        '~' => .{ 127, true }, // Shift+up-arrow -> pi
+        '_' => .{ 96, false }, // C64 left-arrow symbol
+        '{' => .{ ';', true },
+        '}' => .{ '\'', true },
+        else => .{ character, false },
+    };
+    const key = map[0];
+    const index = if (key < 128) std.ascii.toLower(@intCast(key)) else key;
+    result[index] = true;
+    result[304] = map[1];
     return result;
 }
 
-fn buttons(names: []const []const u8) !u16 {
+pub fn buttons(names: []const []const u8) !u16 {
     const values = .{
         .{ "fire", 0 },
         .{ "up", 4 },
@@ -372,6 +403,32 @@ pub const Script = struct {
         }
     }
 
+    /// Live control takes ownership once. Keep operator snapshots/quit,
+    /// but discard pending scenario input and media changes permanently.
+    pub fn cancelControls(self: *Script, driver: anytype) !void {
+        var kept: usize = 0;
+        for (self.events.items) |event| {
+            const keep = switch (event.value) {
+                .state => false,
+                .action => |action| action.op == .snapshot or
+                    action.op == .quit,
+            };
+            if (keep) {
+                self.events.items[kept] = event;
+                kept += 1;
+            }
+        }
+        self.events.items.len = kept;
+        // Filtering destroys the heap layout. Sorting restores a valid heap
+        // without allocating or risking skipped items during sift operations.
+        std.mem.sort(Event, self.events.items, {}, struct {
+            fn less(_: void, a: Event, b: Event) bool {
+                return compare({}, a, b) == .lt;
+            }
+        }.less);
+        try self.apply(.{ .at = 0, .op = .release }, 0, driver);
+    }
+
     pub fn deinit(self: *Script) void {
         self.events.deinit();
         self.disks.deinit();
@@ -444,13 +501,13 @@ test "typing separates Shift from the character and release cancels it" {
     var driver: TestDriver = .{};
 
     try script.tick(0, &driver);
-    try std.testing.expect(driver.keys[304] and !driver.keys['\'']);
+    try std.testing.expect(driver.keys[304] and !driver.keys['2']);
 
     try script.tick(40_000_000, &driver);
-    try std.testing.expect(driver.keys[304] and driver.keys['\'']);
+    try std.testing.expect(driver.keys[304] and driver.keys['2']);
 
     try script.tick(100_000_000, &driver);
-    try std.testing.expect(driver.keys[304] and !driver.keys['\'']);
+    try std.testing.expect(driver.keys[304] and !driver.keys['2']);
 
     try script.tick(140_000_000, &driver);
     try std.testing.expect(!driver.keys[304]);
@@ -525,12 +582,52 @@ test "invalid scripts fail before native initialization" {
     }
 }
 
-test "US symbolic key mapping and time validation" {
+test "live takeover removes script controls but retains operator captures" {
+    const allocator = std.testing.allocator;
+    const actions = [_]Action{
+        .{ .at = 0, .op = .type, .text = "ABC" },
+        .{ .at = 1, .op = .keys, .keys = &.{"a"}, .duration_ms = 100 },
+        .{
+            .at = 2,
+            .op = .joystick,
+            .buttons = &.{"fire"},
+            .duration_ms = 100,
+        },
+        .{ .at = 5, .op = .snapshot, .name = "later.ppm" },
+        .{ .at = 3, .op = .release },
+        .{ .at = 4, .op = .type, .text = "DEF" },
+        .{ .at = 6, .op = .quit },
+    };
+    var script = try Script.init(
+        allocator,
+        allocator,
+        .{ .actions = &actions },
+        ".",
+    );
+    defer script.deinit();
+    var driver: TestDriver = .{};
+
+    try script.tick(0, &driver);
+    try script.cancelControls(&driver);
+    try std.testing.expectEqual(@as(usize, 2), script.events.count());
+    try script.tick(5000000000, &driver);
+    try std.testing.expectEqual([_]bool{false} ** 512, driver.keys);
+    try std.testing.expectEqual([2]u16{ 0, 0 }, driver.pads);
+    try std.testing.expect(!driver.stopped);
+    try script.tick(6000000000, &driver);
+    try std.testing.expect(driver.stopped);
+}
+
+test "C64 positional text mapping and time validation" {
     const quote = try textKeys('"');
     const colon = try textKeys(':');
+    const bracket = try textKeys('[');
+    const equals = try textKeys('=');
 
-    try std.testing.expect(quote[304] and quote['\'']);
-    try std.testing.expect(colon[304] and colon[';']);
+    try std.testing.expect(quote[304] and quote['2']);
+    try std.testing.expect(colon[';'] and !colon[304]);
+    try std.testing.expect(bracket[304] and bracket[';']);
+    try std.testing.expect(equals['\\'] and !equals[304]);
     try std.testing.expect((try textKeys('A'))['a']);
     try std.testing.expectError(error.UnknownKey, textKeys(255));
 

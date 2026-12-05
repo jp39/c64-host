@@ -5,10 +5,20 @@
 The host is the persistent computer. An agent is a replaceable controller.
 The host must keep running if a controller pauses, disconnects, or crashes.
 
-The current implementation uses an in-process scenario adapter to validate
-behavior. It is not yet a two-process agent system. The next milestone adds
-a local Unix-socket transport without moving native calls off the emulation
-thread.
+A separate client can observe pixels/sound and control keyboard, joysticks,
+disks, and reset through a Unix socket. A bounded command queue separates
+network acceptance from native application. Native calls stay on the
+emulation thread regardless of controller language. The resident is stock
+Pi plus a TypeScript C64 extension in its own process. Standalone Python
+capture/control clients remain useful for operator scripts and tests.
+
+Pi owns the editor/task lifecycle, model loop, provider adapters,
+authentication, session history, and compaction. The extension registers
+only C64/bookshelf tools and a final prompt/tool projection, with private
+configuration separate from coding Pi. OAuth and credentials remain outside
+the model-facing tools. A narrow account-catalog lookup compensates for Pi
+1.7.0's static OpenAI model listing. See [agent details](agent-harness.md)
+and [SDK boundary](pi-sdk-boundary.md).
 
 ## Threads inside the host
 
@@ -20,10 +30,13 @@ state, disk callbacks, and pacing clock.
 At each iteration:
 
 1. Process window-close events.
-2. Apply due input changes.
+2. Apply due input changes and at most one queued live command. Input
+   deadlines run even if a client is briefly reading status under a lock.
 3. Run one core frame.
 4. Present the latest video and submit generated audio.
-5. Sleep until the next deadline.
+5. Service a pending capture with bounded pixel/PCM copies, without waiting
+   for a worker lock.
+6. Sleep until the next deadline.
 
 All libretro calls, including disk operations, remain serialized here.
 Callbacks report errors through stored failure state so cleanup happens
@@ -38,59 +51,90 @@ uses borrowed VICE buffers or calls into the core.
 Shutdown drains queued jobs. The active emulation loop never joins a job.
 This worker is not a general task executor or a place to run model SDKs.
 
-### Future transport handler
+### Socket worker
 
-Will accept bounded commands, enqueue them for the emulation thread, and
-deliver responses without blocking that thread. Slow clients must not retain
-unbounded frame copies or hold up input release.
+Owns the optional Unix socket, request parsing, PNG/WAV encoding, and
+response delivery. It processes one connection at a time, with bounded
+requests, media, and socket waits. It puts a request in a one-slot mailbox;
+the emulation thread copies current pixels and recent PCM after a core frame.
+A busy mailbox is skipped until the next frame, never waited on.
 
-This handler is not implemented yet.
+Copies are owned by the worker before encoding starts. Slow or disconnected
+clients cannot hold a core buffer, delay input release, or grow an unbounded
+frame queue. They can delay another capture until their deadline expires.
+Shutdown interrupts socket polling and cancels pending captures.
+
+Controls use a separate fixed-size FIFO and receipt history. The worker
+validates and owns command data before enqueueing, then returns acceptance
+without waiting for a frame. Only the main thread applies commands. Request
+IDs correlate responses; command IDs provide bounded deduplication and
+application status. Initial catalog scanning/copying happens before emulation,
+not on insertion requests. A working-collection lock outlives the core.
+
+See [live control semantics](live-controls.md) and [the capture protocol](capture-protocol.md) for exact framing and limits.
 
 ## Input rules
 
-- Actions have finite durations and release locally, independent of clients.
-- New actions replace pending actions on the same lane.
-- Each lane has a generation counter; obsolete releases become no-ops.
-- Keyboard and the two controller lanes remain independent.
+- Live key-down/key-up is independent per key; renewed presses replace only
+  that key's expiry deadline. Holds expire locally without client activity.
+- Manual keys cancel automated typing, not unrelated manually held keys.
+- Joystick replacement and expiry are independent for each physical port.
+- Typing is a bounded physical state machine, never a clipboard injection.
+- Operator scripts use lane generations to invalidate obsolete releases.
+- First live mutation cancels pending script input/disk changes, retaining
+  operator snapshots and quit. Avoid competing input sources in agent runs.
 - Typing gives Shift its own scan before the character key.
 - Physical C64 port numbers are translated to the configured libretro ports.
 - The model will not receive a generic debugger or arbitrary-path API.
 
-The current script format is trusted operator configuration. Catalog IDs
-restrict scenario actions, but they are not a substitute for OS-level
-filesystem isolation of the core.
+The script format and CLI paths are trusted operator configuration. Live
+commands select prepared catalog working copies by ID and cannot introduce
+host paths. Source originals are never mounted through that interface.
+These boundaries are not a substitute for OS-level isolation of the core.
+
+Reset clears timed input, typing, SDL audio, recent PCM, and cached pixels.
+It preserves the disk/eject intent and starts a new capture epoch. The
+pinned VICE core defers reset; two frames of output are suppressed so stale
+media cannot escape. Reset is not a host-process restart or disk rollback.
 
 ## Observation and time semantics
 
 The core's video callback supplies pixels directly. A null callback buffer
 means repeat the previous image. Copies retain row pitch, format, dimensions,
-and a monotonic capture timestamp.
+a monotonic capture timestamp, and a sequence number.
 
-Current image output is PPM; metrics also record the last frame timestamp
-and the loop's starting offset in the host timer's coordinate system.
-These timestamps are relative to the host timer, not Unix time. A live
-protocol must return per-observation timestamps and make its clock basis
-explicit. That protocol is still to be designed.
+Audio callbacks copy signed 16-bit stereo PCM into a five-second ring before
+playback. Only the emulation thread touches the ring; capture requests take
+owned chronological suffixes. Muting SDL output does not mute capture.
+Changing sample rate clears the ring rather than mixing time bases.
+
+Live image/audio responses include timestamps relative to the same host
+timer, not Unix time. An audio window's end is the latest callback arrival;
+its start is estimated from sample duration. These production timestamps do
+not measure physical playback latency or describe wall-clock gaps exactly.
+Early windows can be shorter than requested. See the protocol's clock rules.
+
+Scripted image output remains PPM. Live responses use standard PNG and WAV;
+encoding happens on the capture worker without external codec dependencies.
+Metrics record the last frame timestamp and loop-start timer offset.
 
 The C64 runs at normal speed while no actions arrive. We do not pause for
 model inference, emulate faster to hide latency, or queue indefinite holds.
 
 ## Proposed next milestones
 
-1. Add a Unix-domain socket with bounded framing, request IDs, acknowledgments,
-   per-observation timestamps, and explicit error responses.
-2. Exercise it with a separate scripted controller that sleeps and disconnects
-   deliberately. Verify that controls release and audiovisual output continues.
-3. Add a Python model client using the same controller surface.
-4. Validate remaining C64 special keys, diagonals, and legal game software.
-5. Test long-session clock drift, bound timing-statistics memory, and add
+1. Validate production ChatGPT OAuth/model inference interactively; the local
+   protocol fixtures and real-core scripted agent acceptance already pass.
+2. Validate remaining C64 special keys, diagonals, and legal game software.
+3. Test long-session clock drift, bound timing-statistics memory, and add
    adaptive audio resampling if measurements justify it.
-6. Add persistent machine snapshots and operator-only recovery controls.
-7. Harden filesystem access and process isolation before autonomous operation.
-8. Add stream capture and public commentary without exposing private reasoning.
+4. Add persistent machine snapshots and operator-only host recovery controls.
+5. Harden filesystem access and process isolation before autonomous operation.
+6. Add stream capture and public commentary without exposing private reasoning.
 
 ## Deliberate non-goals for the first milestone
 
-No general RetroArch replacement, model SDK, remote HTTP service, shared-memory
-video transport, live stream encoder, or game-specific reactive helper bot.
+No general RetroArch replacement, model SDK inside the host, remote host HTTP
+service, shared-memory video transport, live stream encoder, or game-specific
+reactive helper bot.
 Keep VICE as the engine and keep the frontend small.

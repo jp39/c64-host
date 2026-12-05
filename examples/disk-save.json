@@ -1,7 +1,7 @@
 {
   "disks": {
     "blank-a": {
-      "path": "../state/feasibility.d64",
+      "path": "../state/scratch.d64",
       "label": "Blank disk A"
     }
   },

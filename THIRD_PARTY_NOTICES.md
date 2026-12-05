@@ -1,0 +1,156 @@
+# Third-party notices and distribution guidance
+
+## Scope of the project license
+
+The root MIT license covers project-owned host code, scripts, examples, and
+documentation. It does not relicense dependencies, downloaded toolchains,
+emulator cores, machine ROMs, disk images, or games.
+
+The permissive libretro API header and SDL licenses are compatible with
+licensing our own code under MIT. MIT is also GPL-compatible: our code can
+retain its MIT grant while a distributed combination must satisfy additional
+GPL requirements. Do not describe a VICE-based distribution as MIT-only.
+
+This records the pinned dependencies checked for this repository. It is not
+a complete license audit of every component inside VICE or a redistribution
+clearance for the compiled core and its embedded assets.
+
+## VICE libretro core
+
+Source: https://github.com/libretro/vice-libretro
+
+Pinned revision: 9dba3735d988a857a596cabcc0281ad20bcc90e4
+
+VICE's README and source notices specify GNU GPL version 2 or, at the user's
+option, a later version. The checkout includes the GPL v2 text in COPYING.
+Components within the source tree retain their own notices.
+
+The host loads the core into its own process. Dynamic loading and the use of
+a generic ABI are not automatic exemptions from copyleft. Before distributing
+a host/core combination, determine the applicable combined-work obligations,
+retain notices, and meet the GPL's corresponding-source requirements for the
+distribution. A local build script is not itself a substitute for meeting
+source obligations when distributing binaries.
+
+The build scripts download VICE separately; its source and binaries are not
+committed to this repository. They are not covered by the host's MIT grant.
+
+### Machine assets
+
+VICE's README identifies Commodore machine ROMs as separately copyrighted.
+The tested core embeds machine data. The GPL status of emulator code does
+not by itself settle permission to redistribute ROM data. Review the
+applicable asset rights before publishing core binaries or disk collections.
+
+## libretro API header
+
+Source: libretro-common/include/libretro.h in the pinned VICE checkout.
+
+This header is MIT-licensed. Its notice explicitly applies to the API header,
+not to the VICE implementation or all cores using that API.
+
+> Copyright (C) 2010-2024 The RetroArch team
+>
+> Permission is hereby granted, free of charge, to any person obtaining a copy
+> of this software and associated documentation files (the "Software"), to deal
+> in the Software without restriction, including without limitation the rights
+> to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+> copies of the Software, and to permit persons to whom the Software is
+> furnished to do so, subject to the following conditions:
+>
+> The above copyright notice and this permission notice shall be included in
+> all copies or substantial portions of the Software.
+>
+> THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+> IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+> FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+> AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+> LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+> OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+> THE SOFTWARE.
+
+## SDL2
+
+Source: https://github.com/libsdl-org/SDL
+
+Header revision: 5d249570393f7a37e037abf22cd6012a4cc56a71
+
+The pinned SDL2 source uses the zlib license below. The host uses its headers
+and dynamically loads the installed SDL2 runtime. Preserve upstream notices;
+an installed or redistributed SDL build may have additional third-party
+components that also need review.
+
+> Copyright (C) 1997-2025 Sam Lantinga <slouken@libsdl.org>
+>
+> This software is provided 'as-is', without any express or implied
+> warranty. In no event will the authors be held liable for any damages
+> arising from the use of this software.
+>
+> Permission is granted to anyone to use this software for any purpose,
+> including commercial applications, and to alter it and redistribute it
+> freely, subject to the following restrictions:
+>
+> 1. The origin of this software must not be misrepresented; you must not
+>    claim that you wrote the original software. If you use this software
+>    in a product, an acknowledgment in the product documentation would be
+>    appreciated but is not required.
+> 2. Altered source versions must be plainly marked as such, and must not be
+>    misrepresented as being the original software.
+> 3. This notice may not be removed or altered from any source distribution.
+
+## Historical machine documentation
+
+The optional bookshelf downloads Project 64 text transcriptions of the
+Commodore 64 User's Guide and Programmer's Reference Guide from the Zimmers
+archive. The original manuals and their transcriptions retain separate
+copyright and notices; they are not covered by this project's MIT license.
+The archive's public availability is not a redistribution grant.
+
+Text downloads are operator-provisioned reference material under ignored
+`state/manuals/`, not vendored source or packaged application data. Preserve their
+original notices and review use/redistribution rights before bundling manuals
+or publishing excerpts, captures, or broadcasts containing their content.
+
+Archive: https://www.zimmers.net/anonftp/pub/cbm/c64/manuals/index.html
+
+## Optional Pi SDK resident dependencies
+
+The TypeScript resident uses `@earendil-works/pi-coding-agent` 1.7.0 and its
+Pi AI/agent-core packages (MIT), plus TypeBox (MIT). Development tooling
+includes tsx (MIT), TypeScript (Apache-2.0), and Node.js type definitions
+(MIT). The installed versions are recorded in `package-lock.json`; runtime
+packages and transitive dependencies are installed under ignored
+`node_modules/`, not vendored here.
+
+Pi owns the provider and OAuth implementations. No upstream OAuth source
+was copied into the application. Preserve dependency notices if bundling a
+runtime or dependencies; inspect actual transitive package contents rather
+than treating this short summary as a complete dependency license audit.
+The earlier Python agent and its PyJWT/cryptography extra were removed.
+Standalone Python host-control scripts use the standard library only.
+
+## Zig
+
+The pinned Zig 0.15.2 distribution's root license is MIT (Expat). Its
+toolchain also contains separately licensed components; retain their notices
+if redistributing the toolchain. The root Zig notice is reproduced here:
+
+> Copyright (c) Zig contributors
+>
+> Permission is hereby granted, free of charge, to any person obtaining a copy
+> of this software and associated documentation files (the "Software"), to deal
+> in the Software without restriction, including without limitation the rights
+> to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+> copies of the Software, and to permit persons to whom the Software is
+> furnished to do so, subject to the following conditions:
+>
+> The above copyright notice and this permission notice shall be included in
+> all copies or substantial portions of the Software.
+>
+> THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+> IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+> FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+> AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+> LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+> OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+> THE SOFTWARE.

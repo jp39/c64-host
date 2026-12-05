@@ -2,6 +2,7 @@ const std = @import("std");
 const c = @import("c.zig").c;
 const dynamic = @import("dynamic.zig");
 const Frame = @import("frame.zig").Frame;
+const Audio = @import("audio.zig").Audio;
 const Viewer = @import("viewer.zig").Viewer;
 
 const SetPort = @TypeOf(&c.retro_set_controller_port_device);
@@ -27,6 +28,7 @@ const Api = struct {
     retro_get_system_av_info: @TypeOf(&c.retro_get_system_av_info),
     retro_set_controller_port_device: SetPort,
     retro_run: @TypeOf(&c.retro_run),
+    retro_reset: @TypeOf(&c.retro_reset),
 };
 
 // Libretro callbacks have no user-data pointer. Allow one core per process,
@@ -44,6 +46,7 @@ pub const Core = struct {
     save_dir: [:0]const u8,
     assets_dir: [:0]const u8,
     frame: Frame = .{},
+    audio: Audio = .{},
     pixel_format: c_uint = 0,
     av: c.retro_system_av_info = std.mem.zeroes(c.retro_system_av_info),
     keyboard: Keyboard = std.mem.zeroes(Keyboard),
@@ -55,6 +58,8 @@ pub const Core = struct {
     failed: ?anyerror = null,
     initialized: bool = false,
     loaded: bool = false,
+    expected_ejected: ?bool = null,
+    reset_frames: u8 = 0,
     video_frames: u64 = 0,
     audio_frames: u64 = 0,
     duplicate_frames: u64 = 0,
@@ -123,6 +128,38 @@ pub const Core = struct {
     pub fn run(self: *Core) !void {
         self.api.retro_run();
         if (self.failed) |err| return err;
+        if (self.reset_frames > 0) {
+            self.reset_frames -= 1;
+            self.clearMedia();
+        }
+        // VICE's retro_reset path can reinsert an ejected slot. Restore the
+        // host's eject intent after the core processes that deferred reset.
+        if (self.expected_ejected == true) {
+            if (!self.disks.get_eject_state.?()) try self.ejectDisk();
+        }
+    }
+
+    pub fn reset(self: *Core) !void {
+        try self.setKeys(@splat(false));
+        self.pads = .{ 0, 0 };
+        if (self.disks.get_eject_state) |get| {
+            self.expected_ejected = get();
+        }
+        self.api.retro_reset();
+        // The pinned VICE core defers reset until the end of retro_run,
+        // possibly its second initial frame. Suppress those old outputs.
+        self.reset_frames = 2;
+        self.clearMedia();
+        try self.viewer.clearVideo();
+        if (self.failed) |err| return err;
+    }
+
+    fn clearMedia(self: *Core) void {
+        self.viewer.clearAudio();
+        self.frame.deinit(self.allocator);
+        self.audio.next = 0;
+        self.audio.count = 0;
+        self.audio.end_ns = 0;
     }
 
     pub fn setKeys(self: *Core, desired: [512]bool) !void {
@@ -162,6 +199,7 @@ pub const Core = struct {
         // Check the resulting state rather than that first return value.
         _ = eject(true);
         if (!self.disks.get_eject_state.?()) return error.DiskEjectFailed;
+        self.expected_ejected = true;
     }
 
     pub fn insertDisk(
@@ -195,6 +233,7 @@ pub const Core = struct {
         if (!self.disks.set_eject_state.?(false)) {
             return error.DiskInsertFailed;
         }
+        self.expected_ejected = false;
     }
 
     pub fn stop(self: *Core) void {
@@ -216,6 +255,7 @@ pub const Core = struct {
     pub fn deinit(self: *Core) void {
         self.stop();
         self.frame.deinit(self.allocator);
+        self.audio.deinit(self.allocator);
         self.options.deinit();
         self.unknown.deinit();
         self.api.library.close();
@@ -237,7 +277,7 @@ pub const Core = struct {
             .{ "vice_statusbar", "disabled" },
             .{ "vice_statusbar_startup", "disabled" },
             .{ "vice_statusbar_messages", "disabled" },
-            .{ "vice_keyboard_keymap", "symbolic" },
+            .{ "vice_keyboard_keymap", "positional" },
             .{ "vice_physical_keyboard_pass_through", "enabled" },
             .{ "vice_joyport", "2" },
         };
@@ -389,6 +429,12 @@ fn videoCallback(
     pitch: usize,
 ) callconv(.c) void {
     const self = active.?;
+    if (self.reset_frames > 0) {
+        if (data != null) {
+            self.video_frames += 1;
+        } else self.duplicate_frames += 1;
+        return;
+    }
     if (data) |pixels| {
         self.frame.update(
             self.allocator,
@@ -411,6 +457,20 @@ fn videoCallback(
 
 fn audioBatchCallback(data: [*c]const i16, frames: usize) callconv(.c) usize {
     const self = active.?;
+    if (self.reset_frames > 0) {
+        self.audio_frames += frames;
+        return frames;
+    }
+    // Capture generated PCM even when playback is muted. The ring is
+    // configured after startup, when the core has reported its sample rate.
+    if (frames > 0 and self.audio.sample_rate != 0) {
+        const rate = self.av.timing.sample_rate;
+        self.audio.configure(self.allocator, rate) catch |err| {
+            self.fail(err);
+            return 0;
+        };
+        self.audio.append(data[0 .. frames * 2], self.clock.read());
+    }
     self.viewer.audio(data, frames) catch |err| {
         self.fail(err);
         return 0;

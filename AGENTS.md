@@ -4,10 +4,50 @@
 
 - The host owns VICE, SDL, input timing, disks, and owned video frames.
 - All core calls stay on the emulation thread.
-- Workers may write owned image copies but must never call the core.
-- The Python reference at ../c64-llm-harness is separate; do not modify it
-  as part of work in this repository.
+- Workers may encode owned pixel/PCM copies but must never call the core.
+- Capture requests use a bounded mailbox; the main thread never waits for
+  socket I/O, encoding, or a worker lock. Preserve recent-window semantics.
+- Capture timestamps share the host timer. Audio start is sample-duration
+  based, not a physical playback timestamp.
+- Live controls use per-key finite deadlines. Input expiry cannot depend
+  on socket clients or acquiring their receipt lock. Never retry silently.
+- Live disk commands select catalog working copies, never source originals
+  or client-supplied host paths. Hold the collection lock until VICE stops.
+- Reset preserves disk/eject intent and invalidates media using an epoch.
 - Runtime assets, vendor sources, tools, and captures remain untracked.
+- The resident is stock Pi plus a narrow C64 extension in a separate
+  TypeScript process. Its operator launcher may start/reuse the native host,
+  never through model tools. Leave ready hosts running across Pi exits; do
+  not silently remove sockets. Prefer Pi's UI/session lifecycle over custom
+  wrappers around the SDK.
+- Keep provider/auth details out of the host and model tools; no shell, paths,
+  or generic RPC tool. Isolate resident config/resources from coding Pi.
+- Never put credentials, provider response bodies, or private reasoning in
+  model prompts or public logs. Delegate supported OAuth flows to Pi; do not
+  implement another auth framework or import other apps' credential files.
+  Private SDK conversation files may contain model reasoning and screenshots.
+- Pi's TUI renders activity, without dumping media or provider payloads.
+  Thinking is visible by default with an opt-out. C64 tool calls/results
+  require --verbose; errors remain visible. Treat the terminal as operator
+  output, not a default public feed.
+  Never print encrypted state/signatures or promise hidden reasoning.
+- Budget/interrupt cancellation is a normal stop, not host failure. Genuine
+  transport failures and uncertain mutations must not be hidden by a timeout.
+- Preserve complete tool-result groups when bounding history. Stop on
+  uncertain commands; never silently retry inference or native mutations.
+- Character instructions live in a UTF-8 prompt file, not the agent loop.
+  A custom prompt replaces the default; tool permissions stay enforced in code.
+- Manuals are a curated, read-only bookshelf with fixed IDs and bounded
+  excerpts. No model URL/path/download tools. Historical book files remain
+  ignored reference assets, not MIT-licensed or packaged project content.
+
+## Licensing
+
+- Project-owned code and documentation use MIT.
+- Preserve dependency notices and review new code or assets for compatible
+  licensing. Do not copy GPL implementation code into the host casually.
+- VICE and ROM assets retain separate terms. Dynamic loading alone is not
+  an exemption from GPL obligations for distributed combinations.
 
 ## Readability
 
@@ -30,6 +70,13 @@ After ./scripts/bootstrap.sh:
     ./scripts/check-style.sh
     ./scripts/zig build test
     ./scripts/zig build -Doptimize=ReleaseSafe
+    npm ci
+    npm run check
+    npm test
+    npm run test:host
+
+Agent tests use scripted loopback inference, never real credentials. Native
+control/capture clients and tests under scripts/ still use standalone Python.
 
 Run real-core scenarios from the repository root. Do not overwrite an
 existing disk just to rerun a test; create a fresh test disk or explicitly

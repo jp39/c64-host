@@ -4,7 +4,10 @@ const c = @import("c.zig").c;
 const Core = @import("core.zig").Core;
 const Viewer = @import("viewer.zig").Viewer;
 const Observations = @import("observations.zig").Observations;
+const CaptureServer = @import("capture.zig").Server;
 const script_module = @import("script.zig");
+const Catalog = @import("disks.zig").Catalog;
+const Controller = @import("live.zig").Controller;
 
 // Signal handlers request shutdown only. Core and SDL cleanup stays on the
 // main thread, outside the signal handler and native callbacks.
@@ -20,8 +23,8 @@ const ActionLog = struct {
     applied_s: f64,
 };
 
-/// The script controller uses this same narrow surface a future IPC adapter
-/// will use. All methods except image encoding run on the emulation thread.
+/// Script and live controllers share this main-thread driver surface.
+/// Workers never call these native input, media, or reset methods.
 const Driver = struct {
     core: *Core,
     writer: *Observations,
@@ -43,6 +46,10 @@ const Driver = struct {
         readonly: bool,
     ) !void {
         try self.core.insertDisk(path, readonly);
+    }
+
+    pub fn reset(self: *Driver) !void {
+        try self.core.reset();
     }
 
     pub fn ejectDisk(self: *Driver) !void {
@@ -81,6 +88,9 @@ const Driver = struct {
 const Arguments = struct {
     core: []const u8 = "assets/cores/vice_x64sc_libretro.so",
     script: ?[]const u8 = null,
+    socket: ?[]const u8 = null,
+    disks: ?[]const u8 = null,
+    disk_state: []const u8 = "state/disks",
     output: []const u8 = "captures/latest",
     seconds: ?f64 = null,
     mute: bool = false,
@@ -94,7 +104,8 @@ fn parseArguments(args: []const [:0]u8) !?Arguments {
         if (std.mem.eql(u8, flag, "--help")) {
             std.debug.print(
                 "Usage: c64-host [--core FILE] [--script FILE] " ++
-                    "[--seconds N] [--output DIR] [--mute]\n",
+                    "[--seconds N] [--output DIR] [--socket PATH] " ++
+                    "[--disks DIR] [--disk-state DIR] [--mute]\n",
                 .{},
             );
             return null;
@@ -113,6 +124,12 @@ fn parseArguments(args: []const [:0]u8) !?Arguments {
             result.core = value;
         } else if (std.mem.eql(u8, flag, "--script")) {
             result.script = value;
+        } else if (std.mem.eql(u8, flag, "--disks")) {
+            result.disks = value;
+        } else if (std.mem.eql(u8, flag, "--disk-state")) {
+            result.disk_state = value;
+        } else if (std.mem.eql(u8, flag, "--socket")) {
+            result.socket = value;
         } else if (std.mem.eql(u8, flag, "--output")) {
             result.output = value;
         } else if (std.mem.eql(u8, flag, "--seconds")) {
@@ -206,6 +223,10 @@ fn run(allocator: std.mem.Allocator, args: Arguments) !void {
     };
     for (directories) |path| try std.fs.cwd().makePath(path);
 
+    var catalog = try Catalog.init(allocator, args.disks, args.disk_state);
+    defer catalog.deinit();
+    var controller: Controller = .{ .catalog = &catalog };
+
     // Keep these objects at stable addresses: native callbacks refer to them.
     var clock = try std.time.Timer.start();
     var viewer = try Viewer.init(args.mute);
@@ -214,11 +235,21 @@ fn run(allocator: std.mem.Allocator, args: Arguments) !void {
     var core = try Core.init(allocator, strings, args.core, &viewer, &clock);
     defer core.deinit();
     try core.start();
+    try core.audio.configure(allocator, core.av.timing.sample_rate);
     try viewer.configureAudio(core.av.timing.sample_rate);
     std.log.info("Timing: {d:.6} fps, {d:.0} Hz", .{
         core.av.timing.fps,
         core.av.timing.sample_rate,
     });
+
+    // Bind only when requested. The worker owns socket I/O and encoding;
+    // the live loop applies bounded commands and services capture copies.
+    var capture: CaptureServer = .{
+        .allocator = allocator,
+        .controller = &controller,
+    };
+    if (args.socket) |path| try capture.start(path);
+    defer capture.deinit();
 
     var writer: Observations = .{ .allocator = allocator };
     try writer.start();
@@ -263,11 +294,19 @@ fn run(allocator: std.mem.Allocator, args: Arguments) !void {
         previous = now;
 
         try script.tick(elapsed, &driver);
+        if (args.socket != null) {
+            try controller.service(&script, &driver, clock.read());
+            capture.epoch = controller.state.epoch;
+        }
         if (core.quit) break;
         try core.run();
         try viewer.configureAudio(core.av.timing.sample_rate);
         if (core.frame.pixels.len > 0) {
             try viewer.present(core.frame, core.av.geometry.aspect_ratio);
+        }
+
+        if (args.socket != null) {
+            capture.service(core.frame, &core.audio, clock.read());
         }
 
         const fps = core.av.timing.fps;
@@ -291,6 +330,7 @@ fn run(allocator: std.mem.Allocator, args: Arguments) !void {
     }
 
     const elapsed = clock.read() - start;
+    capture.deinit();
     if (core.frame.pixels.len != 0) try driver.observe("final.ppm");
 
     // Only shutdown waits for file output. The live loop never joins a job.
@@ -367,4 +407,10 @@ test {
     _ = @import("frame.zig");
     _ = @import("script.zig");
     _ = @import("observations.zig");
+    _ = @import("audio.zig");
+    _ = @import("png.zig");
+    _ = @import("capture.zig");
+    _ = @import("input.zig");
+    _ = @import("live.zig");
+    _ = @import("disks.zig");
 }

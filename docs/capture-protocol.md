@@ -1,0 +1,211 @@
+# Screen and sound capture requests
+
+These operations are read-only. The socket also supports
+[live keyboard, joystick, disk, and reset controls](live-controls.md).
+
+## Enable and use
+
+Run the host from the repository root:
+
+```bash
+./zig-out/bin/c64-host --socket state/host.sock \
+  --script examples/demo.json
+```
+
+In another process:
+
+```bash
+# Current screen only.
+python3 scripts/capture.py --output captures/screen
+
+# Current screen and up to two seconds of recently generated audio.
+python3 scripts/capture.py --audio-ms 2000 --output captures/combined
+
+# Up to three seconds of recent audio, without an image.
+python3 scripts/capture.py --listen --output captures/sound
+```
+
+The optional client uses only the Python 3 standard library. The host and
+its encoders remain native Zig and need no additional codec libraries.
+The client writes `metadata.json`, plus `screen.png` and/or `audio.wav` when
+present. Matching filenames are overwritten; unrelated or older files are
+not removed. The host receives no output filenames or arbitrary file paths.
+
+For an agent adapter, import `capture` from `scripts/capture.py` and call:
+
+```python
+metadata, png_bytes, wav_bytes = capture(socket_path, audio_ms=2000)
+metadata, png_bytes, wav_bytes = capture(socket_path, listen=True)
+```
+
+Attach the returned image/audio bytes to the model's supported media input.
+No model SDK or automatic media-to-model adapter is implemented here.
+
+## Request framing
+
+Transport: local Unix-domain stream socket, explicitly enabled by
+`--socket PATH`. One connection carries exactly one request and one response;
+the server closes it afterward. Clients must reconnect for each observation.
+The socket path's parent directory must already exist.
+
+Send a UTF-8 JSON object terminated by LF. The complete request including LF
+must fit within 1024 bytes. Fragments can arrive in separate socket writes.
+Unknown fields, duplicate fields, invalid types, and unknown operations are
+rejected. Only the first line is processed; pipelining is not supported.
+
+```json
+{"version":1,"id":1,"op":"observe","audio_ms":2000}
+```
+
+- `version`: optional; defaults to 1. Only version 1 is supported.
+- `id`: required unsigned 64-bit integer, echoed in the response.
+- `op`: required, `observe` or `listen` for media requests. See the live
+  control document for other operations on this socket.
+- `audio_ms`: optional integer or null. Omitted/null defaults to 0 for
+  `observe` and 3000 for `listen`. Maximum 5000; `listen` requires at least 1.
+
+`observe` returns the latest completed screen, optionally with recent sound.
+`listen` returns sound only. Requests do not advance, pause, or otherwise
+control the emulator. These are recent-window reads, not requests to wait
+while recording a future interval. Reads do not consume the audio ring;
+windows from consecutive requests can overlap.
+
+## Response framing
+
+Read exactly:
+
+1. Four bytes: unsigned big-endian JSON header length.
+2. That many UTF-8 JSON bytes, without a line terminator.
+3. `image.byte_length` PNG bytes, if `image` is non-null.
+4. `audio.byte_length` WAV bytes, if `audio` is non-null.
+5. EOF.
+
+Stream reads can be short. Do not treat a socket read as a message boundary.
+The supplied client bounds headers to 256 KiB and combined payloads to 32 MiB.
+Successful responses have these fields:
+
+```json
+{
+  "version": 1,
+  "id": 1,
+  "ok": true,
+  "clock": "host_monotonic_ns",
+  "snapshot_ns": 31010000000,
+  "epoch": 0,
+  "image": {
+    "mime_type": "image/png",
+    "byte_length": 313704,
+    "width": 384,
+    "height": 272,
+    "captured_ns": 31009000000,
+    "sequence": 1540
+  },
+  "audio": {
+    "mime_type": "audio/wav",
+    "byte_length": 384044,
+    "sample_rate": 48000,
+    "channels": 2,
+    "frames": 96000,
+    "requested_ms": 2000,
+    "start_ns": 29008000000,
+    "end_ns": 31008000000,
+    "duration_ns": 2000000000
+  },
+  "error": null
+}
+```
+
+Lengths and timestamps above are illustrative, not constants. An absent
+payload is null, not an empty image/audio object. PNG is RGB, 8 bits per
+channel, at the core's native dimensions with no resizing or OCR. The
+encoder currently uses stored DEFLATE blocks rather than compression, so
+PNG payloads are approximately raw RGB size. WAV is signed 16-bit
+little-endian stereo PCM at the core's reported sample rate.
+
+## Clock and window semantics
+
+All `*_ns` timestamps share the host's monotonic timer. Its zero point is
+before SDL/core initialization, not Unix time, C64 cycles, or loop start.
+The clock resets on a new host process; do not compare different launches.
+
+- `snapshot_ns`: time the emulation thread serviced the capture request.
+- `image.captured_ns`: time the latest non-null video callback was copied.
+- `epoch`: reset generation; increments after a live reset, without resetting
+  the host clock. Pre-reset and post-reset sequences must not be conflated.
+- `image.sequence`: count of retained video updates within an epoch;
+  duplicate-frame
+  callbacks retain both the previous pixels and their sequence/timestamp.
+- `audio.end_ns`: arrival time of the latest nonempty PCM callback.
+- `audio.duration_ns`: exact sample duration, rounded down to nanoseconds.
+- `audio.start_ns`: estimated start, `end_ns - duration_ns`, clamped to zero.
+
+Image and PCM are copied together after a completed core frame. They share
+a clock, but these are production timestamps, not display scanout or physical
+speaker times. Audio start is inferred from sample count, not a timestamp
+on every sample; host stalls can introduce gaps in wall time that this
+continuous emulator-sample window does not describe. SDL queue latency does
+not affect the captured PCM.
+
+The ring retains five seconds at the current sample rate. A request returns
+the available suffix, which can be shorter during startup or after a rate
+change. Check `frames` and `duration_ns`, not just `requested_ms`. A rate
+change clears the ring rather than mixing sample rates. If no samples exist,
+return `NoAudioSamples`. Muting playback does not mute capture.
+
+## Errors and bounds
+
+Failures return the same length-prefixed JSON header, `ok: false`, a short
+`error` string, and null payloads. A valid parsed request retains its ID;
+malformed JSON or an unreadable request uses `id: null`.
+
+Examples: `InvalidRequest`, `UnsupportedVersion`, `InvalidAudioWindow`,
+`RequestTooLarge`, `NoVideoFrame`, `NoAudioSamples`, `FrameTooLarge`.
+Clients must also handle EOF/timeouts without a header: disconnected clients,
+expired requests, and host shutdown do not guarantee an error response.
+
+One capture worker serves one active connection at a time, with a kernel
+listen backlog of four. Each accepted connection has a two-second total
+I/O/capture deadline, not a deadline extended by every received byte. An idle
+or slow-reading client can delay another capture, but never emulation.
+Bounded encoding work is not preempted by this deadline. Socket waits use
+20 ms poll timeouts so shutdown can interrupt them promptly.
+
+The mailbox holds at most one pending request or owned capture. The main
+thread uses a nonwaiting mutex attempt; a busy mailbox is serviced on the
+next frame. It only copies bounded pixels/PCM, never encodes media or waits
+on socket I/O. Captures over 16 MiB of source pixels or 4,194,304 pixels
+are rejected. Audio rates are limited to integer rates from 8 to 192 kHz.
+
+## Local access and lifecycle
+
+The socket is created with mode 0600 before listening. The host refuses to
+overwrite an existing socket, regular file, or symlink. After a crash, inspect
+and remove a stale socket yourself only after confirming its owner stopped.
+On orderly shutdown the host removes its socket only if the pathname still
+has the inode it created. Use a private parent directory if other local users
+are untrusted; socket permissions are not a full OS sandbox.
+
+Media requests expose rendered pixels and generated sound, not machine
+memory, registers, disk file listings, or arbitrary paths. Input, disk
+selection, and reset use the [live control operations](live-controls.md).
+After reset, media can briefly be unavailable while stale frames are
+suppressed and the core starts producing fresh output.
+
+## Checks
+
+```bash
+./scripts/zig build test
+./scripts/check-style.sh
+./scripts/zig build -Doptimize=ReleaseSafe
+
+# Requires the built VICE core. Uses SDL dummy drivers, about 32 s each.
+python3 scripts/test-capture.py
+python3 scripts/test-capture.py --mute
+```
+
+The integration check validates PNG chunk checksums and DEFLATE decoding,
+WAV contents and nonzero SID samples, early/full audio windows, framing and
+validation errors, socket collisions, idle/slow/disconnected clients,
+continued frame-sequence growth, and signal cleanup. It retains artifacts
+under a new ignored `captures/capture-*` directory for inspection. Dummy
+drivers do not test physical speaker or display quality.
