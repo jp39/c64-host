@@ -175,12 +175,10 @@ persistent C64. A separate profile, explicit discovery restrictions, a
 C64-only tool allowlist, and a final prompt projection isolate it from
 coding Pi.
 
-`npm test` passes 27 local tests, including actual SDK adapter HTTP 400/429
-rejections with one request and privacy-filtered diagnostics. The account-
-catalog lookup is bounded and tested without real credentials; Pi's static
-OpenAI catalog is not treated as an entitlement list. Prompt/bookshelf
-bounds, strict tool schemas, native typing batches, and isolation checks are
-covered. See [the boundary audit](pi-sdk-boundary.md).
+`npm test` covers SDK adapter HTTP 400/429 rejections with one request
+and privacy-filtered diagnostics. It also checks prompt and bookshelf
+bounds, tool schemas, native typing batches, and isolation. See
+[the boundary audit](pi-sdk-boundary.md).
 
 A stock-Pi interactive smoke (temporary scripted server/host, not committed)
 passed task-to-task continuation in one conversation, `/new`, `/resume`,
@@ -190,13 +188,13 @@ carried exactly the 13 C64 tools and no host/parent path.
 
 Real-core scripted-inference acceptance covers manual lookup, BASIC
 entry/save/reset/reload, protected originals, continuing frames during
-inference, automatic host startup, and reconnect without reset. These tests
-use temporary collections, not the operator's downloaded software shelf.
+inference, automatic host startup, and reconnect without reset. Both
+`npm run test:host` scenarios pass through `scripts/c64-pi`. They use
+fresh test disks, not the operator's downloaded software shelf.
 
-The operator completed sign-in, and live account model listing succeeded.
-An attempted `gpt-4.1-mini` inference was rejected as unsupported. No
-sustained real-provider resident operation is claimed yet; the operator has
-received streamed model text.
+Earlier live-account checks succeeded at sign-in and streamed model text.
+One inference request for `gpt-4.1-mini` was rejected as unsupported.
+Sustained real-provider use remains unverified.
 
 ## Known limits
 

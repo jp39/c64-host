@@ -16,9 +16,8 @@ Pi owns the editor/task lifecycle, model loop, provider adapters,
 authentication, session history, and compaction. The extension registers
 only C64/bookshelf tools and a final prompt/tool projection, with private
 configuration separate from coding Pi. OAuth and credentials remain outside
-the model-facing tools. A narrow account-catalog lookup compensates for Pi
-1.7.0's static OpenAI model listing. See [agent details](agent-harness.md)
-and [SDK boundary](pi-sdk-boundary.md).
+the model-facing tools. See [agent details](agent-harness.md) and
+[SDK boundary](pi-sdk-boundary.md).
 
 ## Threads inside the host
 

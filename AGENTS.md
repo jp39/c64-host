@@ -65,15 +65,16 @@
 
 ## Checks
 
-After ./scripts/bootstrap.sh:
+After `./scripts/bootstrap.sh` and `npm ci`:
 
     ./scripts/check-style.sh
     ./scripts/zig build test
     ./scripts/zig build -Doptimize=ReleaseSafe
-    npm ci
     npm run check
     npm test
-    npm run test:host
+
+`npm run test:host` also needs the full `./scripts/build.sh` build and
+`c1541` from standalone VICE on PATH.
 
 Agent tests use scripted loopback inference, never real credentials. Native
 control/capture clients and tests under scripts/ still use standalone Python.
