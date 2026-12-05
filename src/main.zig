@@ -266,6 +266,14 @@ fn run(allocator: std.mem.Allocator, args: Arguments) !void {
     };
     for (directories) |path| try std.fs.cwd().makePath(path);
 
+    // Keep the bound path until VICE has stopped and the disk lock is
+    // released. It prevents another launch during shutdown.
+    var capture: CaptureServer = .{
+        .allocator = allocator,
+        .text_charset = charset,
+    };
+    defer capture.deinit();
+
     var catalog = try Catalog.init(allocator, args.disks, args.disk_state);
     defer catalog.deinit();
     var controller: Controller = .{ .catalog = &catalog };
@@ -287,13 +295,10 @@ fn run(allocator: std.mem.Allocator, args: Arguments) !void {
 
     // Bind only when requested. The worker owns socket I/O and encoding;
     // the live loop applies bounded commands and services capture copies.
-    var capture: CaptureServer = .{
-        .allocator = allocator,
-        .controller = &controller,
-        .text_charset = charset,
-    };
+    capture.controller = &controller;
     if (args.socket) |path| try capture.start(path);
-    defer capture.deinit();
+    // Join before unwinding objects the worker can still access.
+    defer capture.stopWorker();
 
     var writer: Observations = .{ .allocator = allocator };
     try writer.start();
@@ -327,7 +332,9 @@ fn run(allocator: std.mem.Allocator, args: Arguments) !void {
 
     // Script activity never determines whether emulation advances. It only
     // changes input state before the next normally paced core frame.
-    while (!core.quit and !interrupted.load(.monotonic)) {
+    while (!core.quit and !interrupted.load(.monotonic) and
+        !capture.shutdownRequested())
+    {
         const now = clock.read();
         const elapsed = now - start;
         if (args.seconds) |duration| {
@@ -374,7 +381,7 @@ fn run(allocator: std.mem.Allocator, args: Arguments) !void {
     }
 
     const elapsed = clock.read() - start;
-    capture.deinit();
+    capture.stopWorker();
     if (core.frame.pixels.len != 0) try driver.observe("final.ppm");
 
     // Only shutdown waits for file output. The live loop never joins a job.

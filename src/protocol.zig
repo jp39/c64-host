@@ -7,6 +7,7 @@ pub const Op = enum {
     screen_text,
     list_disks,
     status,
+    power_off,
     command_status,
     type,
     keys,
@@ -23,6 +24,7 @@ pub const Request = struct {
     op: Op,
     audio_ms: ?u32 = null,
     command_id: ?[]const u8 = null,
+    target_pid: ?i32 = null,
     text: ?[]const u8 = null,
     down: ?[]const []const u8 = null,
     up: ?[]const []const u8 = null,
@@ -48,6 +50,7 @@ pub const Request = struct {
         const names = .{
             "audio_ms",
             "command_id",
+            "target_pid",
             "text",
             "down",
             "up",
@@ -61,6 +64,7 @@ pub const Request = struct {
         const allowed: []const []const u8 = switch (self.op) {
             .observe, .listen => &.{"audio_ms"},
             .screen_text, .list_disks, .status => &.{},
+            .power_off => &.{"target_pid"},
             .command_status, .eject_disk, .reset => &.{"command_id"},
             .type => &.{ "command_id", "text" },
             .keys => &.{

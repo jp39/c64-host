@@ -136,12 +136,23 @@ integer duration from 1 through 60,000 ms. Empty `buttons: []` immediately
 neutralizes only that port and must omit duration. The SDK supplies a 1000 ms
 default for nonempty buttons. Physical port 2 maps to libretro pad 0.
 
+### Power-off
+
+`power_off` takes `id` and `target_pid` (the `host_pid` from `status`).
+A PID mismatch returns `HostChanged` without stopping anything. A successful
+response acknowledges the request; it does not prove shutdown is complete.
+The host stops emulation, cleans up VICE and releases the disk collection
+lock before removing its socket. The resident waits for removal of the
+original socket, and reports uncertainty if the socket changes or remains
+after its deadline. It does not send signals to PIDs from the socket.
+
 ### Queries and receipts
 
 - `list_disks`: returns `disks`, an array of `{id, label}` objects.
 - `command_status`: requires `command_id`; returns the retained receipt.
 - `status`: returns `state` with `now_ns`, `epoch`, `typing`, and
   `inserted_disk_id`. This is host controller state, not emulator memory.
+  The response also includes the native `host_pid` outside `state`.
   A null disk ID can also mean media inserted by a trusted operator scenario,
   rather than through the live catalog.
 

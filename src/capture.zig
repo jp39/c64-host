@@ -67,6 +67,7 @@ const Response = struct {
     epoch: ?u64 = null,
     disks: ?[]const disks.Info = null,
     state: ?live.State = null,
+    host_pid: ?i32 = null,
     command_id: ?[]const u8 = null,
     command: ?live.Outcome = null,
 };
@@ -83,6 +84,7 @@ pub const Server = struct {
     inode: u64 = 0,
     thread: ?std.Thread = null,
     stopping: std.atomic.Value(bool) = .init(false),
+    shutdown_requested: std.atomic.Value(bool) = .init(false),
     mutex: std.Thread.Mutex = .{},
     pending: ?Request = null,
     result: ?Capture = null,
@@ -158,7 +160,7 @@ pub const Server = struct {
     }
 
     fn work(self: *Server) void {
-        while (!self.stopping.load(.acquire)) {
+        while (!self.stopping.load(.acquire) and !self.shutdownRequested()) {
             var timer = std.time.Timer.start() catch return;
             self.wait(self.listener, posix.POLL.IN, &timer) catch continue;
             const client = posix.accept(
@@ -424,7 +426,22 @@ pub const Server = struct {
         const missing = error.MissingCommandId;
         switch (request.op) {
             .list_disks => response.disks = controller.catalog.infos.items,
-            .status => response.state = controller.status(),
+            .status => {
+                response.state = controller.status();
+                response.host_pid = c.getpid();
+            },
+            .power_off => {
+                const target = request.target_pid orelse
+                    return self.fail(fd, request.id, error.MissingPid, timer);
+                if (target != c.getpid()) {
+                    return self.fail(fd, request.id, error.HostChanged, timer);
+                }
+                // Acknowledge before exiting, then let the emulation thread
+                // clean up VICE and its disk collection normally.
+                try self.header(fd, response, timer);
+                self.shutdown_requested.store(true, .release);
+                return;
+            },
             .command_status => {
                 const token = request.command_id orelse
                     return self.fail(fd, request.id, missing, timer);
@@ -454,12 +471,20 @@ pub const Server = struct {
         try self.header(fd, response, timer);
     }
 
-    pub fn deinit(self: *Server) void {
+    pub fn shutdownRequested(self: *const Server) bool {
+        return self.shutdown_requested.load(.acquire);
+    }
+
+    pub fn stopWorker(self: *Server) void {
         self.stopping.store(true, .release);
         if (self.thread) |thread| thread.join();
         self.thread = null;
         if (self.listener != -1) posix.close(self.listener);
         self.listener = -1;
+    }
+
+    pub fn deinit(self: *Server) void {
+        self.stopWorker();
 
         // Never delete a replacement socket installed by another process.
         if (self.path) |path| {

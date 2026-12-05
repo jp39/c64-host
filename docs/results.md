@@ -170,10 +170,10 @@ programs used by the scenarios.
 
 The resident is **stock Pi 1.7.0** plus a C64 extension. Pi supplies the
 editor, task lifecycle, model/provider/thinking controls, session
-picker/resume, compaction, and rendering. Its launcher starts or reuses a
-persistent C64. A separate profile, explicit discovery restrictions, a
-C64-only tool allowlist, and a final prompt projection isolate it from
-coding Pi.
+picker/resume, compaction, and rendering. Model power tools start and stop
+a persistent C64, which begins off unless already running. A separate
+profile, explicit discovery restrictions, a C64-only tool allowlist, and
+a final prompt projection isolate it from coding Pi.
 
 `npm test` covers SDK adapter HTTP 400/429 rejections with one request
 and privacy-filtered diagnostics. It also checks prompt and bookshelf
@@ -188,9 +188,9 @@ carried exactly the 13 C64 tools and no host/parent path.
 
 Real-core scripted-inference acceptance covers manual lookup, BASIC
 entry/save/reset/reload, protected originals, continuing frames during
-inference, automatic host startup, and reconnect without reset. Both
-`npm run test:host` scenarios pass through `scripts/c64-pi`. They use
-fresh test disks, not the operator's downloaded software shelf.
+inference, model-controlled startup and shutdown, and reconnect without
+reset. Both `npm run test:host` scenarios pass through `scripts/c64-pi`.
+They use fresh test disks, not the operator's downloaded software shelf.
 
 Earlier live-account checks succeeded at sign-in and streamed model text.
 One inference request for `gpt-4.1-mini` was rejected as unsupported.

@@ -16,10 +16,12 @@
 - Reset preserves disk/eject intent and invalidates media using an epoch.
 - Runtime assets, vendor sources, tools, and captures remain untracked.
 - The resident is stock Pi plus a narrow C64 extension in a separate
-  TypeScript process. Its operator launcher may start/reuse the native host,
-  never through model tools. Leave ready hosts running across Pi exits; do
-  not silently remove sockets. Prefer Pi's UI/session lifecycle over custom
-  wrappers around the SDK.
+  TypeScript process. The operator launcher and dedicated model tools may
+  start, stop, and check the status of the resident's configured C64 host.
+  The tools accept no executable, path, PID, or shell command from the
+  model. Check the live process and socket rather than trusting a cached
+  flag. Starting an already-running host or stopping an already-stopped
+  host is a no-op. Report uncertain state without retrying.
 - Keep provider/auth details out of the host and model tools; no shell, paths,
   or generic RPC tool. Isolate resident config/resources from coding Pi.
 - Never put credentials, provider response bodies, or private reasoning in

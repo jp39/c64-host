@@ -4,4 +4,5 @@ pub const c = @cImport({
     @cInclude("log_bridge.h");
     @cInclude("signal.h");
     @cInclude("sys/stat.h");
+    @cInclude("unistd.h");
 });

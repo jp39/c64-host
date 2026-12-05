@@ -34,9 +34,9 @@ No Pi session or login is needed. The guides are saved in Git-ignored
    [FROGS download page](https://frogs.drwuro.com/#DOWNLOAD). If it's in a ZIP,
    extract the `.d64` first.
 2. Put it in `disks/` in the repository root (create the folder if needed).
-3. [Start the resident](#start-the-resident) and ask it to list the disks,
-   insert one, and load a program from it. If the C64 is already running,
-   close its window first so the next launch finds the new disk.
+3. [Start the resident](#start-the-resident) and ask it to power on, list
+   the disks, and load a program from one. If the C64 is already running,
+   power it off first so the next power-on finds the new disk.
 
 The host uses working copies, not your original images. If you start the
 host directly, pass `--disks disks` to make the images available.
@@ -51,8 +51,9 @@ Then launch the resident:
 ```
 
 In Pi, use `/login` to sign in and `/model` to choose an image-capable
-model. Enter a task when ready. Use `/logout` to sign out. Exiting Pi
-leaves the C64 running. Reopen a conversation with
+model. The C64 starts off unless a host is already running. Ask the model
+to power on when you want to use it. Use `/logout` to sign out. Exiting Pi
+leaves a powered-on C64 running. Reopen a conversation with
 `./scripts/c64-pi --resume`.
 
 The resident uses the C64 theme by default. Change it in Pi under
