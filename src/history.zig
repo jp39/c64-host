@@ -211,4 +211,5 @@ test "history wraps, selects distinct timestamps, and clears epochs" {
         400 * std.time.ns_per_ms,
     );
     try std.testing.expectEqual(storage, history.storage.ptr);
+    try std.testing.expectEqual(@as(u64, 21), history.latest().sequence);
 }

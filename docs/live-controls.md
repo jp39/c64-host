@@ -3,7 +3,7 @@
 ## Start a controllable host
 
 ```bash
-mkdir -p disks
+mkdir -p disks state
 # Put your legally obtained .d64 images in disks/ or its subdirectories.
 ./zig-out/bin/c64-host --socket state/host.sock --disks disks
 ```
@@ -49,9 +49,10 @@ c.reset()  # Hardware-style reset; unsaved RAM is lost.
 ```
 
 For example, set `PYTHONPATH=scripts` when running your agent program from
-the project root. No model provider or automatic media-to-model adapter is
-included. `observe()`/`listen()` return metadata, PNG bytes, and WAV bytes;
-absent payloads are empty byte strings. See the [media protocol](capture-protocol.md).
+the project root. This standalone Python client has no model-provider
+integration; the resident uses the TypeScript controller. `observe()` and
+`listen()` return metadata, PNG bytes, and WAV bytes; absent payloads are
+empty byte strings. See the [media protocol](capture-protocol.md).
 
 Mutating SDK methods wait for application by default. `type()` additionally
 waits until automated typing stops; `type(text, wait=False)` returns an
@@ -230,9 +231,9 @@ by never mounting them regardless of this flag.
 ## Reset and ownership
 
 `reset` clears all held input and pending automated typing, flushes queued
-SDL audio and recent PCM, clears the latest image, and increments `epoch`.
-Captures include that epoch; image sequence numbers restart within it.
-The host clock and command IDs do not reset.
+SDL audio and recent PCM, clears video history, and increments `epoch`.
+Captures include that epoch; image sequence numbers remain increasing across
+reset. The host clock and command IDs do not reset.
 
 The pinned VICE core defers its power-cycle/autostart reset to a frame end.
 Autostart is disabled by the host. The host suppresses the first two frames'

@@ -14,7 +14,7 @@ import uuid
 import struct
 import zlib
 
-from capture import RemoteError, request
+from capture import RemoteError
 from controller import Controller
 
 

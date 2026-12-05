@@ -129,6 +129,14 @@ def run(muted):
                  "UnsupportedVersion"),
                 (b'{"id":2,"op":"observe","path":"/tmp/x"}\n',
                  "InvalidRequest"),
+                (b'{"id":2,"op":"observe","history_ms":0,"frames":2}\n',
+                 "InvalidHistoryWindow"),
+                (b'{"id":2,"op":"observe","history_ms":1000}\n',
+                 "InvalidHistoryWindow"),
+                (b'{"id":2,"op":"observe","history_ms":1000,"frames":17}\n',
+                 "InvalidHistoryWindow"),
+                (b'{"id":2,"op":"observe","history_ms":1000,"frames":2,'
+                 b'"audio_ms":1000}\n', "InvalidHistoryWindow"),
                 (b"x" * 1024, "RequestTooLarge"),
             ]
             for payload, expected in invalid:
@@ -185,6 +193,27 @@ def run(muted):
             (output / "metadata.json").write_text(
                 json.dumps(combined, indent=2) + "\n", encoding="utf-8"
             )
+
+            # Exercise the multi-PNG wire path, not just ring selection.
+            history, images, sound = capture(
+                path, history_ms=10000, frames=16, audio=True
+            )
+            window = history["history"]
+            assert len(images) == window["returned_frames"] == 16
+            assert not window["partial"]
+            assert history["image"] is None
+            assert window["requested_ms"] == 10000
+            infos = history["images"]
+            for image, info in zip(images, infos):
+                png_rows(image, info)
+            for before, after in zip(infos, infos[1:]):
+                assert before["captured_ns"] < after["captured_ns"]
+                assert before["sequence"] < after["sequence"]
+            assert infos[-1]["captured_ns"] <= history["snapshot_ns"]
+            assert infos[-1]["captured_ns"] - infos[0]["captured_ns"] > 9e9
+            assert check_audio(sound, history["audio"]) > 0
+            assert history["audio"]["start_ns"] >= window["start_ns"]
+            assert history["audio"]["end_ns"] <= window["end_ns"]
 
             audio_only, image, sound = capture(path, listen=True,
                                                audio_ms=5000)

@@ -126,7 +126,6 @@ Pi owns the provider and OAuth implementations. No upstream OAuth source
 was copied into the application. Preserve dependency notices if bundling a
 runtime or dependencies; inspect actual transitive package contents rather
 than treating this short summary as a complete dependency license audit.
-The earlier Python agent and its PyJWT/cryptography extra were removed.
 Standalone Python host-control scripts use the standard library only.
 
 ## Zig

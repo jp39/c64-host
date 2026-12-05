@@ -1,7 +1,8 @@
 const std = @import("std");
 
-/// Owned pixels, including row padding. Core callback pointers are borrowed,
-/// so both the viewer and observation worker must use our own storage.
+/// Pixel view, including row padding. History owns reusable ring slots;
+/// clone() creates an independent copy that its recipient must deinit().
+/// Never deinit a borrowed view such as Core.frame.
 pub const Frame = struct {
     pixels: []u8 = &.{},
     width: usize = 0,
@@ -11,6 +12,7 @@ pub const Frame = struct {
     captured_ns: u64 = 0,
     sequence: u64 = 0,
 
+    /// Owned-frame builder for tests; live video uses History.append.
     pub fn update(
         self: *Frame,
         allocator: std.mem.Allocator,
@@ -77,7 +79,7 @@ pub const Frame = struct {
         };
     }
 
-    /// Use lossless PPM initially, keeping codec dependencies out of the host.
+    /// Scripted observations use PPM; socket captures use the PNG encoder.
     /// Call this from the observation worker, never from a core callback.
     pub fn writePpm(
         self: Frame,

@@ -91,15 +91,22 @@ pub const Observations = struct {
     }
 };
 
-test "observation worker rejects an empty frame and shuts down cleanly" {
+test "observation worker owns pixels and drains output on shutdown" {
     const allocator = std.testing.allocator;
+    var temporary = std.testing.tmpDir(.{});
+    defer temporary.cleanup();
+    const path = try temporary.dir.realpathAlloc(allocator, ".");
+    defer allocator.free(path);
+    const output = try std.fs.path.join(allocator, &.{ path, "frame.ppm" });
+    defer allocator.free(output);
     var writer: Observations = .{ .allocator = allocator };
-    try writer.start();
     defer writer.deinit();
 
     var frame: Frame = .{};
     defer frame.deinit(allocator);
     try frame.update(allocator, &.{ 0, 0, 255, 0 }, 1, 1, 4, 1, 0);
+
+    try writer.start();
 
     // Reject invalid jobs before any file is opened by the worker.
     const empty: Frame = .{};
@@ -108,6 +115,19 @@ test "observation worker rejects an empty frame and shuts down cleanly" {
         writer.submit(empty, "unused.ppm"),
     );
 
+    try writer.submit(frame, output);
+    // Reusing the source must not change the worker's owned red pixel.
+    try frame.update(allocator, &.{ 255, 0, 0, 0 }, 1, 1, 4, 1, 1);
+
     writer.finish();
+
     try std.testing.expect(!writer.failed);
+    try std.testing.expectEqual(@as(u64, 1), writer.completed);
+    const bytes = try temporary.dir.readFileAlloc(
+        allocator,
+        "frame.ppm",
+        64,
+    );
+    defer allocator.free(bytes);
+    try std.testing.expectEqualStrings("P6\n1 1\n255\n\xff\x00\x00", bytes);
 }

@@ -24,7 +24,7 @@ pub fn build(b: *std.Build) void {
     const run = b.addRunArtifact(exe);
     run.step.dependOn(b.getInstallStep());
     if (b.args) |args| run.addArgs(args);
-    b.step("run", "Run the output-only VICE host").dependOn(&run.step);
+    b.step("run", "Run the real-time C64 host").dependOn(&run.step);
 
     const tests = b.addTest(.{ .root_module = module });
     const run_tests = b.addRunArtifact(tests);

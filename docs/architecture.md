@@ -78,7 +78,8 @@ IDs correlate responses; command IDs provide bounded deduplication and
 application status. Initial catalog scanning/copying happens before emulation,
 not on insertion requests. A working-collection lock outlives the core.
 
-See [live control semantics](live-controls.md) and [the capture protocol](capture-protocol.md) for exact framing and limits.
+See [live control semantics](live-controls.md) and
+[the capture protocol](capture-protocol.md) for exact framing and limits.
 
 ## Input rules
 
@@ -128,18 +129,17 @@ Metrics record the last frame timestamp and loop-start timer offset.
 The C64 runs at normal speed while no actions arrive. We do not pause for
 model inference, emulate faster to hide latency, or queue indefinite holds.
 
-## Proposed next milestones
+## Remaining engineering work
 
-1. Validate production ChatGPT OAuth/model inference interactively; the local
-   protocol fixtures and real-core scripted agent acceptance already pass.
-2. Validate remaining C64 special keys, diagonals, and legal game software.
-3. Test long-session clock drift, bound timing-statistics memory, and add
-   adaptive audio resampling if measurements justify it.
-4. Add persistent machine snapshots and operator-only host recovery controls.
-5. Harden filesystem access and process isolation before autonomous operation.
-6. Add stream capture and public commentary without exposing private reasoning.
+- Measure long-session clock drift and bound timing-statistics memory; add
+  adaptive audio resampling only if measurements justify it.
+- Explore persistent machine snapshots and operator-only recovery controls.
+- Harden filesystem access and process isolation for unattended operation.
+- Add stream capture and public commentary without exposing private reasoning.
 
-## Deliberate non-goals for the first milestone
+See [verification](results.md) for tested behavior and current limitations.
+
+## Deliberate non-goals
 
 No general RetroArch replacement, model SDK inside the host, remote host HTTP
 service, shared-memory video transport, live stream encoder, or game-specific

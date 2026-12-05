@@ -39,7 +39,8 @@ metadata, png_bytes, wav_bytes = capture(socket_path, listen=True)
 ```
 
 Attach the returned image/audio bytes to the model's supported media input.
-No model SDK or automatic media-to-model adapter is implemented here.
+This standalone Python client has no model SDK integration. The resident's
+TypeScript adapter supplies text/images to Pi; it does not attach WAV audio.
 
 ## Recent visual history
 
@@ -128,9 +129,9 @@ against both stock font banks. It finds the background by pixel frequency,
 allows a different ink color per cell, and recognizes reversed glyphs. A
 blinking block cursor reads as a space. Unmatched or ambiguous cells are
 `~`; non-ASCII symbols are not decoded. Exact ROM graphics also return
-`~`, but do not count as recognition failures. Blank screens, unsupported geometry,
-or too many unmatched tiles return an error. This is pixel recognition, not
-a VIC-II mode check: sprites, custom fonts, split screens, and bitmap
+`~`, but do not count as recognition failures. Blank screens, unsupported
+geometry, or too many unmatched tiles return an error. This is pixel
+recognition, not a VIC-II mode check: sprites, custom fonts, split screens, and bitmap
 graphics can obscure text or look like it. Use `observe` for screenshots
 when the result is incomplete or uncertain.
 
@@ -170,7 +171,8 @@ Read exactly:
 
 1. Four bytes: unsigned big-endian JSON header length.
 2. That many UTF-8 JSON bytes, without a line terminator.
-3. `image.byte_length` PNG bytes, if `image` is non-null.
+3. PNG bytes: `image.byte_length` for a single image, or each
+   `images[i].byte_length` in array order for history.
 4. `audio.byte_length` WAV bytes, if `audio` is non-null.
 5. EOF.
 
@@ -226,9 +228,10 @@ The clock resets on a new host process; do not compare different launches.
 - `image.captured_ns`: time the latest non-null video callback was copied.
 - `epoch`: reset generation; increments after a live reset, without resetting
   the host clock. Pre-reset and post-reset sequences must not be conflated.
-- `image.sequence`: count of retained video updates within an epoch;
-  duplicate-frame
-  callbacks retain both the previous pixels and their sequence/timestamp.
+- `image.sequence`: increasing count of delivered non-null video updates
+  within the host process; reset clears history but does not restart this
+  counter. Null duplicate-frame callbacks retain the previous pixels and
+  their sequence/timestamp.
 - `audio.end_ns`: arrival time of the latest nonempty PCM callback.
 - `audio.duration_ns`: exact sample duration, rounded down to nanoseconds.
 - `audio.start_ns`: estimated start, `end_ns - duration_ns`, clamped to zero.
@@ -287,22 +290,7 @@ suppressed and the core starts producing fresh output.
 
 ## Checks
 
-```bash
-./scripts/zig build test
-./scripts/check-style.sh
-./scripts/zig build -Doptimize=ReleaseSafe
-
-# Requires the built VICE core. Uses SDL dummy drivers, about 32 s each.
-python3 scripts/test-capture.py
-python3 scripts/test-capture.py --mute
-
-# Also needs c1541 from standalone VICE and the local VICE checkout.
-python3 scripts/test-screen-text.py
-```
-
-The integration check validates PNG chunk checksums and DEFLATE decoding,
-WAV contents and nonzero SID samples, early/full audio windows, framing and
-validation errors, socket collisions, idle/slow/disconnected clients,
-continued frame-sequence growth, and signal cleanup. It retains artifacts
-under a new ignored `captures/capture-*` directory for inspection. Dummy
-drivers do not test physical speaker or display quality.
+See [verification](results.md) for commands, dependencies, and capture/text
+test coverage. Capture integration checks retain artifacts under ignored
+`captures/capture-*` directories. SDL dummy drivers do not test physical
+speaker or display quality.
