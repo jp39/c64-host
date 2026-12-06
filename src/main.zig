@@ -97,6 +97,7 @@ const Arguments = struct {
     seconds: ?f64 = null,
     mute: bool = false,
     history_ms: u32 = @import("history.zig").default_ms,
+    firmware: @import("firmware.zig").Firmware = .stock,
 };
 
 fn parseArguments(args: []const [:0]u8) !?Arguments {
@@ -109,7 +110,8 @@ fn parseArguments(args: []const [:0]u8) !?Arguments {
                 "Usage: c64-host [--core FILE] [--script FILE] " ++
                     "[--seconds N] [--output DIR] [--socket PATH] " ++
                     "[--disks DIR] [--disk-state DIR] " ++
-                    "[--text-charset FILE] [--history-ms N] [--mute]\n",
+                    "[--text-charset FILE] [--history-ms N] " ++
+                    "[--firmware stock|jiffydos] [--mute]\n",
                 .{},
             );
             return null;
@@ -141,6 +143,11 @@ fn parseArguments(args: []const [:0]u8) !?Arguments {
             if (result.history_ms == 0 or
                 result.history_ms > @import("history.zig").max_ms)
                 return error.InvalidHistoryWindow;
+        } else if (std.mem.eql(u8, flag, "--firmware")) {
+            result.firmware = std.meta.stringToEnum(
+                @import("firmware.zig").Firmware,
+                value,
+            ) orelse return error.InvalidFirmware;
         } else if (std.mem.eql(u8, flag, "--output")) {
             result.output = value;
         } else if (std.mem.eql(u8, flag, "--seconds")) {
@@ -235,6 +242,7 @@ fn run(allocator: std.mem.Allocator, args: Arguments) !void {
     defer arena.deinit();
     const strings = arena.allocator();
 
+    try args.firmware.validate();
     const charset = try loadTextCharset(allocator, args);
 
     var config: script_module.Config = .{};
@@ -277,6 +285,7 @@ fn run(allocator: std.mem.Allocator, args: Arguments) !void {
     var capture: CaptureServer = .{
         .allocator = allocator,
         .text_charset = charset,
+        .firmware = args.firmware,
     };
     defer capture.deinit();
 
@@ -291,6 +300,7 @@ fn run(allocator: std.mem.Allocator, args: Arguments) !void {
 
     var core = try Core.init(allocator, strings, args.core, &viewer, &clock);
     defer core.deinit();
+    core.firmware = args.firmware;
     core.history.milliseconds = args.history_ms;
     // Startup can emit pixels before the core reports its frame rate.
     // Keep only one then; reserve the full ring before the paced loop.

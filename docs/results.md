@@ -72,11 +72,18 @@ host paths. These tests do not need VICE.
 - `npm run test:host`: runs BASIC entry/save/reset/reload and manual lookup
   through Pi's real Chat Completions adapter. It checks continued frames
   during inference, protected originals, model-controlled power, and reuse
-  without reset after resident exit.
+  without reset after resident exit. With licensed ROMs installed it also
+  checks JiffyDOS selection, no-op reuse, and rejection of profile changes
+  while running.
 
 Interactive session navigation, reload, thinking display, and interruption
 were also checked manually. They are not all covered by committed tests.
 These checks validate local protocol behavior, not provider-account access.
+
+Optional licensed-firmware verification:
+`python3 scripts/test-jiffydos.py` checks boot banners, paired drive loading,
+reset/save/reload, protected originals, and load acceleration using fresh
+hosts/disks. See [JiffyDOS setup](jiffydos.md) for asset provisioning.
 
 ## Recorded timing observations
 

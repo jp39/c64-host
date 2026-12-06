@@ -32,6 +32,12 @@ Optional reference books for the resident. Download both guides with:
 No Pi session or login is needed. The guides are saved in Git-ignored
 `state/manuals/` and are not covered by this project's MIT license.
 
+For optional JiffyDOS manuals and licensed ROM purchases, see
+[JiffyDOS setup](docs/jiffydos.md). Once the licensed ROMs are installed,
+the model must choose `firmware: "stock"` or `firmware: "jiffydos"` on every
+power-on call. There is no resident startup default. Changing firmware
+requires saving and explicitly powering off.
+
 ## Download disk images
 
 1. Download a `.d64`, such as the freeware `frogs.d64` from the developer's

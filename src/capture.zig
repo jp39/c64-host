@@ -87,6 +87,7 @@ const Response = struct {
     disks: ?[]const disks.Info = null,
     state: ?live.State = null,
     host_pid: ?i32 = null,
+    firmware: ?@import("firmware.zig").Firmware = null,
     command_id: ?[]const u8 = null,
     command: ?live.Outcome = null,
 };
@@ -96,6 +97,7 @@ const Response = struct {
 pub const Server = struct {
     allocator: std.mem.Allocator,
     controller: ?*live.Controller = null,
+    firmware: @import("firmware.zig").Firmware = .stock,
     text_charset: ?text.Charset = null,
     history: ?*const History = null,
     epoch: u64 = 0,
@@ -551,6 +553,7 @@ pub const Server = struct {
             .status => {
                 response.state = controller.status();
                 response.host_pid = c.getpid();
+                response.firmware = self.firmware;
             },
             .power_off => {
                 const target = request.target_pid orelse

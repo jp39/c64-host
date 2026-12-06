@@ -42,6 +42,20 @@ The tested core embeds machine data. The GPL status of emulator code does
 not by itself settle permission to redistribute ROM data. Review the
 applicable asset rights before publishing core binaries or disk collections.
 
+### Optional JiffyDOS assets
+
+JiffyDOS is separately copyrighted commercial firmware, not public-domain
+software or part of the project's MIT grant. Obtain C64 and matching drive
+ROM images from an authorized seller and comply with its per-device or
+emulation-environment licensing terms. No JiffyDOS ROMs are bundled here.
+
+The official site provides manuals for free local reference but requests
+no rehosting, except for function-key overlays. Downloaded PDFs and extracted
+text remain ignored assets under `state/manuals/jiffydos/`, not project code
+or packaged documentation. See [asset provisioning](docs/jiffydos.md).
+
+Official licensing and documentation: https://www.jiffydos.com/
+
 ## libretro API header
 
 Source: libretro-common/include/libretro.h in the pinned VICE checkout.

@@ -153,7 +153,8 @@ after its deadline. It does not send signals to PIDs from the socket.
 - `command_status`: requires `command_id`; returns the retained receipt.
 - `status`: returns `state` with `now_ns`, `epoch`, `typing`, and
   `inserted_disk_id`. This is host controller state, not emulator memory.
-  The response also includes the native `host_pid` outside `state`.
+  The response also includes the native `host_pid` and `firmware`
+  (`stock` or `jiffydos`) outside `state`. Older hosts may omit firmware.
   A null disk ID can also mean media inserted by a trusted operator scenario,
   rather than through the live catalog.
 

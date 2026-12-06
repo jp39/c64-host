@@ -55,6 +55,7 @@ pub const Core = struct {
     disks: DiskControl = std.mem.zeroes(DiskControl),
     keys: [512]bool = @splat(false),
     pads: [2]u16 = .{ 0, 0 },
+    firmware: @import("firmware.zig").Firmware = .stock,
     options_dirty: bool = false,
     quit: bool = false,
     failed: ?anyerror = null,
@@ -108,6 +109,11 @@ pub const Core = struct {
         self.api.retro_set_input_state(inputStateCallback);
         self.api.retro_init();
         self.initialized = true;
+        if (self.firmware == .jiffydos and
+            !self.options.contains("vice_jiffydos"))
+        {
+            return error.JiffyDosUnsupported;
+        }
 
         var info: c.retro_system_info = undefined;
         self.api.retro_get_system_info(&info);
@@ -272,9 +278,13 @@ pub const Core = struct {
         self.quit = true;
     }
 
-    fn overrides(key: []const u8) ?[:0]const u8 {
+    fn overrides(self: *const Core, key: []const u8) ?[:0]const u8 {
+        if (std.mem.eql(u8, key, "vice_jiffydos")) {
+            return if (self.firmware == .jiffydos) "enabled" else "disabled";
+        }
         const values = .{
             .{ "vice_read_vicerc", "disabled" },
+            .{ "vice_drive_true_emulation", "enabled" },
             .{ "vice_autostart", "disabled" },
             .{ "vice_autoloadwarp", "disabled" },
             .{ "vice_statusbar", "disabled" },
@@ -305,7 +315,7 @@ pub const Core = struct {
                 return error.InvalidOption;
             const rest = description[separator + 2 ..];
             const end = std.mem.indexOfScalar(u8, rest, '|') orelse rest.len;
-            const value = overrides(key) orelse
+            const value = self.overrides(key) orelse
                 try self.strings.dupeZ(u8, rest[0..end]);
             try self.options.put(key, value);
         }
