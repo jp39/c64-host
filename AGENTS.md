@@ -69,7 +69,26 @@
 
 ## Checks
 
-After `./scripts/bootstrap.sh` and `npm ci`:
+Use targeted validation by default to keep iteration fast:
+
+- Documentation, prompt wording, and commit organization: whitespace/style
+  checks only; do not rerun code tests unless behavior changes.
+- Small TypeScript changes: type check and the relevant test file.
+- Small Zig changes: build and relevant unit tests.
+- Disk writes, input timing, firmware, or protocol changes: run the relevant
+  disposable-host integration test, not every real-core scenario.
+- Reserve the full suite for broad refactors, release checkpoints, or an
+  explicit request. Do not run it automatically after every change.
+
+Batch related edits before validating. Reuse passing results unless later
+edits affect them; avoid overlapping suite runs. Report what was checked
+and any meaningful validation gaps instead of running everything by default.
+
+Add tests for meaningful behavior, tricky edge cases, and regressions, not
+mechanically for every edit. Reuse existing coverage for wording changes,
+straightforward wiring, and behavior already tested.
+
+The full validation checklist, after `./scripts/bootstrap.sh` and `npm ci`:
 
     ./scripts/check-style.sh
     ./scripts/zig build test
