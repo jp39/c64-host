@@ -90,7 +90,8 @@ See [live control semantics](live-controls.md) and
 - Joystick replacement and expiry are independent for each physical port.
 - Typing is a bounded physical state machine, never a clipboard injection.
 - Operator scripts use lane generations to invalidate obsolete releases.
-- First live mutation cancels pending script input/disk changes, retaining
+- First live physical mutation cancels pending script input/disk changes,
+  retaining
   operator snapshots and quit. Avoid competing input sources in agent runs.
 - Typing gives Shift its own scan before the character key.
 - Physical C64 port numbers are translated to the configured libretro ports.

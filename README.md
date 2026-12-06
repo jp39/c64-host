@@ -30,7 +30,7 @@ Optional reference books for the resident. Download both guides with:
 ```
 
 No Pi session or login is needed. The guides are saved in Git-ignored
-`bookshelf/` and are not covered by this project's MIT license.
+`assets/bookshelf/` and are not covered by this project's MIT license.
 For native assembler/editor help, see the optional
 [Turbo Macro Pro shelf reference](docs/turbo-macro-pro.md).
 
@@ -47,16 +47,18 @@ changing firmware requires saving and explicitly powering off.
 1. Download a `.d64`, such as the freeware `frogs.d64` from the developer's
    [FROGS download page](https://frogs.drwuro.com/#DOWNLOAD). If it's in a ZIP,
    extract the `.d64` first.
-2. Put software in `disks/software/` in the repository root. Put writable
-   project/storage images in `disks/storage/` (create folders if needed).
+2. Put software in `assets/disks/software/` in the repository root
+   (create folders if needed). No blank storage images need provisioning.
 3. [Start the resident](#start-the-resident) and ask it to list the disks
    and load a program from one. If the C64 is already running, save your
    work and power it off first so the next startup finds the new disk.
 
-The host mounts these files directly: software is always write-protected,
-while images under `storage/` keep changes across sessions. No working-copy
-directory is created. All other collection paths are read-only by default.
-If starting the host directly, pass `--disks disks`. See
+Software mounts directly and is always write-protected. Six storage slots
+are available automatically; each becomes a formatted blank D64 on first
+insertion, under `~/.local/state/c64-resident/disks/`. Saved images are
+reused unchanged across sessions, never reformatted. Storage box labels
+start empty; the model can name them with `label_disk`, independently of
+the opaque identifiers shown in C64 directory headers. See
 [disk layout and migration](docs/live-controls.md#disk-collection-and-persistence).
 
 ## Start the resident
@@ -87,11 +89,11 @@ starting a new host; this does not reconfigure a host already running.
 
 ## Storage locations
 
-`disks/` and `bookshelf/` stay beside the code and are ignored by Git.
-Host state and logs now live under `~/.local/state/c64-resident/`, and
-licensed ROMs under `~/.local/share/c64-resident/system/vice/`.
-`XDG_STATE_HOME` and `XDG_DATA_HOME` can override those roots. Pi's profile,
-sessions, and work directory remain separate. See
+Provisioned resources live under Git-ignored `assets/`: software disks,
+manuals in `assets/bookshelf/`, and licensed ROMs in `assets/system/vice/`.
+Mutable storage disks, host state, and logs live under
+`~/.local/state/c64-resident/` (`XDG_STATE_HOME` overrides the state root).
+Pi's profile, sessions, and work directory remain separate. See
 [storage layout and migration](docs/storage-layout.md) for all paths,
 operator overrides, and recovery records.
 

@@ -3,24 +3,27 @@
 ## Start a controllable host
 
 ```bash
-mkdir -p disks/software disks/storage state
-# Software is protected; storage images are writable and persistent.
+mkdir -p assets/disks/software
+# Storage images are created lazily in XDG state, not the software root.
 host_state="${XDG_STATE_HOME:-$HOME/.local/state}/c64-resident"
 mkdir -p "$host_state"
-./zig-out/bin/c64-host --socket "$host_state/host.sock" --disks disks
+./zig-out/bin/c64-host --socket "$host_state/host.sock"
 ```
 
-The host scans the collection once at startup and mounts images directly.
-No copies, overlays, or working-state directory are created. Only images
-under the collection's exact `storage/` subdirectory are writable; all
-other paths are software and forced read-only, regardless of client flags.
-The recommended layout is `disks/software/` and `disks/storage/`.
+The host scans `assets/disks/software/` once at startup. Every image there
+is forced read-only regardless of its relative filename or client flags.
+Six fixed writable storage slots are advertised separately. Their D64s
+live under XDG state `disks/` and are formatted only on first insertion.
+Listing the catalog creates no images. Existing storage is reused directly;
+no copies or overlays are made.
 
-The model sees IDs, relative filename labels, and the enforced `readonly`
-policy, not host paths or files inside disk images. `readonly:true` can
-add protection for storage, but `readonly:false` cannot remove software
+The model sees only IDs and box labels, not write-protection status,
+host paths, image allocation, or files inside disk images. Storage labels
+start null and can be changed with `label_disk`; software labels remain
+relative filenames. Protection is enforced internally. `readonly:true`
+can add protection for storage, but `readonly:false` cannot remove software
 protection. Make software files OS-read-only too for defense in depth.
-The default `disks/` and `bookshelf/` are ignored by Git. Runtime state
+The provisioned `assets/` directory is ignored by Git. Runtime state
 lives outside the repository; see [storage layout](storage-layout.md). Keep
 private assets outside version control when choosing other paths.
 
@@ -129,6 +132,7 @@ Every operation below also requires `id` and `command_id`:
 | `type` | `text` | Type 1–256 ASCII bytes through physical key events. |
 | `joystick` | `port`, `buttons`, `duration_ms` | Hold controls on port 1 or 2. |
 | `insert_disk` | `disk_id`, optional `readonly` | Insert a direct catalog disk. |
+| `label_disk` | `disk_id`, `label` | Change a storage box sticker; empty clears. |
 | `eject_disk` | None | Eject the current disk without deleting it. |
 | `reset` | None | Reset the emulated computer, not the host process. |
 
@@ -155,7 +159,10 @@ after its deadline. It does not send signals to PIDs from the socket.
 
 ### Queries and receipts
 
-- `list_disks`: returns `disks`, an array of `{id, label}` objects.
+- `list_disks`: returns `disks`, an array of `{id, label}` objects only.
+  Storage labels are null until assigned; software labels are filenames.
+  Query responses own a snapshot of mutable labels, never a borrowed
+  buffer that can change during socket transmission.
 - `command_status`: requires `command_id`; returns the retained receipt.
 - `status`: returns `state` with `now_ns`, `epoch`, `typing`, and
   `inserted_disk_id`. This is host controller state, not emulator memory.
@@ -217,25 +224,26 @@ extensions, and rejects unsupported/malformed D64 sizes. Limits are 128
 images and 256-byte UTF-8 relative labels without control characters.
 New files become available on the next host launch, not through a live scan.
 
-IDs are SHA-256 hashes of relative filenames. IDs survive moving the whole
-collection or editing a disk, provided relative names remain the same.
-Renaming a file creates a new identity; ask for the catalog again rather
-than reusing IDs saved before a layout migration.
+Storage IDs are fixed opaque identities. Their filenames are exactly
+`<id>.d64`, with box labels in `<id>.d64.label`; they are not content hashes
+and do not change with writes or relabelling. Software IDs are SHA-256
+hashes of `software/` plus the relative filename. Moving either root keeps
+IDs stable. Renaming software changes its identity; list disks again after
+layout migrations rather than reusing stale IDs.
 
-Images must be regular files of the expected size. Symlink entries and
-directories are skipped; hard-linked images are rejected so a writable
-storage alias cannot bypass software protection. No disk is overwritten,
-repaired, formatted, or copied during scanning. The host holds an advisory
-lock on `disks/.lock` until VICE stops. Two cooperating hosts cannot use the
-same collection simultaneously. Keep it operator-owned and private: path
-races and crash consistency are not solved by an advisory lock.
+Images must be regular files of the expected size. Software symlink entries
+and directories are skipped; unsafe existing storage slots and hard-linked
+images are rejected. Scanning never overwrites, repairs, formats, or copies
+a disk. The host holds `.lock` in each root until VICE stops; two cooperating
+hosts cannot share either root. Keep both operator-owned and private: path
+races and crash consistency are not solved by advisory locks.
 
 Software is always protected by VICE through the native catalog policy.
-`readonly:true` adds the same protection to a storage disk. For software
-that needs high-score/settings writes, explicitly provision a separate
-writable image under `storage/`; never disable the protection of the
-software image. Normal storage disks are the actual saved data, not
-throwaway originals. Back them up like other user documents.
+`readonly:true` adds the same protection to a storage disk. To restore a
+backup or provision writable software, stop the host and put the image at
+one of the fixed storage filenames; never disable software protection.
+Storage disks are the actual saved data. Back them up like user documents.
+See [slot names and lazy creation](storage-layout.md#storage-slots).
 
 ### Migrating the old working-copy layout
 
@@ -243,9 +251,9 @@ throwaway originals. Back them up like other user documents.
 save your work and stop the host. For each old catalog image, its working
 copy key was SHA-256(relative path + NUL + original file bytes). Inspect
 those files before moving anything: modified working copies contain saves.
-Move the latest storage images into `disks/storage/`, and software images
-into `disks/software/`. Preserve modified software copies separately under
-`storage/` if any exist. Keep unmatched old copies until identified.
+Preserve the latest storage images in XDG state `disks/`, using the fixed
+slot filenames, and put software in `assets/disks/software/`. Keep modified
+software and unmatched old copies backed up until identified.
 Verify hashes and saved disk directories, then remove only confirmed
 redundant working copies. Never replace a saved disk with its blank source.
 
@@ -277,7 +285,8 @@ A hung C64 program can be reset. A core stuck inside `retro_run` cannot
 process a queued reset; that needs operator-level host recovery or a future
 watchdog. No model-facing host-restart or arbitrary-path API is exposed.
 
-On the first live mutation, pending scenario input and disk actions are
+Box labelling does not take over physical controls. On the first other
+live mutation, pending scenario input and disk actions are
 canceled and controls are released. Operator snapshots and timed quit remain.
 Already-running C64 programs and inserted media are not implicitly stopped.
 Subsequent live commands run FIFO; a reset does not discard commands queued

@@ -1,7 +1,7 @@
 {
   "disks": {
     "blank-a": {
-      "path": "../disks/storage/Example Scratch.d64",
+      "path": "../assets/example-disks/scratch.d64",
       "label": "Blank disk A"
     }
   },

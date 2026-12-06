@@ -12,9 +12,15 @@
 - Live controls use per-key finite deadlines. Input expiry cannot depend
   on socket clients or acquiring their receipt lock. Never retry silently.
 - Live disk commands select direct catalog images, never client-supplied
-  host paths. Only disks/storage/ is writable; enforce software protection
-  in the host regardless of model flags. Hold the collection lock until
-  VICE stops. Test only with disposable collections; preserve saved disks.
+  host paths. Software in assets/disks/software/ is always protected.
+  Fixed storage slots live in XDG state disks/ and are formatted lazily on
+  first insertion, never over existing files. Hold both catalog-root locks
+  until VICE stops. Box labels are optional sidecars, separate from opaque
+  disk IDs and on-disk headers. Use <disk-id>.d64 image filenames; disk-box
+  listings expose only id and label, never protection/allocation status.
+  Snapshot mutable labels before socket I/O;
+  labelling must not take over input or create a disk image. Test with
+  disposable roots; preserve saved disks.
 - Reset preserves disk/eject intent and invalidates media using an epoch.
 - Runtime assets, vendor sources, tools, and captures remain untracked.
 - The resident is stock Pi plus a narrow C64 extension in a separate

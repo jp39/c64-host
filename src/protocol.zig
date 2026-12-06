@@ -12,6 +12,7 @@ pub const Op = enum {
     keys,
     joystick,
     insert_disk,
+    label_disk,
     eject_disk,
     reset,
 };
@@ -36,6 +37,7 @@ pub const Request = struct {
     buttons: ?[]const []const u8 = null,
     disk_id: ?[]const u8 = null,
     readonly: ?bool = null,
+    label: ?[]const u8 = null,
 
     pub fn audioMs(self: Request) !u32 {
         if (self.version != 1) return error.UnsupportedVersion;
@@ -68,6 +70,7 @@ pub const Request = struct {
             "buttons",
             "disk_id",
             "readonly",
+            "label",
         };
         const allowed: []const []const u8 = switch (self.op) {
             .observe => &.{ "audio_ms", "history_ms", "frames", "audio" },
@@ -83,6 +86,7 @@ pub const Request = struct {
                 "command_id", "port", "buttons", "duration_ms",
             },
             .insert_disk => &.{ "command_id", "disk_id", "readonly" },
+            .label_disk => &.{ "command_id", "disk_id", "label" },
         };
         if (self.history_ms != null or self.frames != null or
             self.audio != null)

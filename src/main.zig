@@ -91,7 +91,8 @@ const Arguments = struct {
     script: ?[]const u8 = null,
     socket: ?[]const u8 = null,
     text_charset: ?[]const u8 = null,
-    disks: ?[]const u8 = null,
+    disks: ?[]const u8 = "assets/disks/software",
+    storage_disks: ?[]const u8 = null,
     output: []const u8 = "",
     system_dir: []const u8 = "",
     save_dir: []const u8 = "",
@@ -110,7 +111,8 @@ fn parseArguments(args: []const [:0]u8) !?Arguments {
             std.debug.print(
                 "Usage: c64-host [--core FILE] [--script FILE] " ++
                     "[--seconds N] [--output DIR] [--socket PATH] " ++
-                    "[--disks DIR] [--system-dir DIR] [--save-dir DIR] " ++
+                    "[--disks DIR] [--storage-disks DIR] " ++
+                    "[--system-dir DIR] [--save-dir DIR] " ++
                     "[--text-charset FILE] [--history-ms N] " ++
                     "[--firmware stock|jiffydos] [--mute]\n",
                 .{},
@@ -133,6 +135,8 @@ fn parseArguments(args: []const [:0]u8) !?Arguments {
             result.script = value;
         } else if (std.mem.eql(u8, flag, "--disks")) {
             result.disks = value;
+        } else if (std.mem.eql(u8, flag, "--storage-disks")) {
+            result.storage_disks = value;
         } else if (std.mem.eql(u8, flag, "--disk-state")) {
             return error.RetiredDiskStateOption;
         } else if (std.mem.eql(u8, flag, "--socket")) {
@@ -254,9 +258,12 @@ fn run(allocator: std.mem.Allocator, requested: Arguments) !void {
         "XDG_STATE_HOME",
         ".local/state",
     );
-    const data = try paths.directory(strings, "XDG_DATA_HOME", ".local/share");
-    if (args.system_dir.len == 0) {
-        args.system_dir = try std.fs.path.join(strings, &.{ data, "system" });
+    if (args.system_dir.len == 0) args.system_dir = "assets/system";
+    if (args.storage_disks == null and args.socket != null) {
+        args.storage_disks = try std.fs.path.join(
+            strings,
+            &.{ state, "disks" },
+        );
     }
     if (args.save_dir.len == 0) {
         args.save_dir = try std.fs.path.join(strings, &.{ state, "saves" });
@@ -311,7 +318,7 @@ fn run(allocator: std.mem.Allocator, requested: Arguments) !void {
     };
     defer capture.deinit();
 
-    var catalog = try Catalog.init(allocator, args.disks);
+    var catalog = try Catalog.init(allocator, args.disks, args.storage_disks);
     defer catalog.deinit();
     var controller: Controller = .{ .catalog = &catalog };
 

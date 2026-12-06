@@ -54,6 +54,7 @@ def run(charset):
         command = [
             "./zig-out/bin/c64-host", "--mute", "--socket", str(socket),
             "--disks", str(collection),
+            "--storage-disks", str(directory / "storage"),
             "--save-dir", str(directory / "saves"),
             "--system-dir", str(directory / "system"),
             "--output", str(directory / "output"),

@@ -71,7 +71,8 @@ def host(output, collection, name):
     with (output / f"{name}.log").open("w") as log:
         process = subprocess.Popen([
             str(ROOT / "zig-out/bin/c64-host"),
-            "--socket", str(path), "--disks", str(collection),
+            "--socket", str(path), "--disks", str(collection / "software"),
+            "--storage-disks", str(collection / "storage"),
             "--mute", "--seconds", "120",
             "--save-dir", str(output / "saves"),
             "--system-dir", str(output / "system"),
@@ -134,14 +135,14 @@ def run():
     global READY
     output = Path(tempfile.mkdtemp(prefix="c64-live-"))
     collection = output / "disks"
-    (collection / "storage").mkdir(parents=True)
-    (collection / "software").mkdir()
-    source = collection / "storage/work.d64"
-    subprocess.run(["c1541", "-format", "LIVE,01", "d64", str(source)],
-                   check=True, stdout=subprocess.DEVNULL)
-    original_hash = digest(source)
+    (collection / "software").mkdir(parents=True)
+    storage_id = (
+        "dc56061c52ac3f38d99d57938641d8b0e145166442e94cf9982081920a8b67ec")
+    source = collection / "storage" / f"{storage_id}.d64"
     software = collection / "software/protected.d64"
-    software.write_bytes(source.read_bytes())
+    subprocess.run(["c1541", "-format", "LIVE,01", "d64", str(software)],
+                   check=True, stdout=subprocess.DEVNULL)
+    protected_hash = digest(software)
 
     with host(output, collection, "first") as c:
         _, boot = snapshot(c, output, "boot")
@@ -149,11 +150,13 @@ def run():
         assert len(set(READY)) > 1, "No visible initial READY template"
         wait_ready(c, output, "initial-ready")
         disks = c.disks()
-        assert len(disks) == 2
-        disk = next(d for d in disks if d["label"] == "storage/work.d64")
-        protected = next(d for d in disks if d["readonly"])
-        assert set(disk) == {"id", "label", "readonly"}
-        assert not disk["readonly"]
+        assert len(disks) == 7
+        assert not list((collection / "storage").glob("*.d64"))
+        disk = next(d for d in disks if d["id"] == storage_id)
+        assert disk["label"] is None
+        protected = next(d for d in disks if
+                         d["label"] == "software/protected.d64")
+        assert all(set(d) == {"id", "label"} for d in disks)
         disk_id = disk["id"]
         reject(c, "keys", "MissingDuration", down=["a"])
         reject(c, "keys", "ConflictingKeys", down=["a"], up=["a"],
@@ -161,7 +164,27 @@ def run():
         reject(c, "joystick", "InvalidPort", port=3, buttons=["fire"],
                duration_ms=100)
         reject(c, "insert_disk", "UnknownDisk", disk_id="../../etc/passwd")
+        reject(c, "label_disk", "SoftwareReadOnly",
+               disk_id=protected["id"], label="No")
+        reject(c, "label_disk", "InvalidDiskLabel",
+               disk_id=disk_id, label="bad\nlabel")
+        reject(c, "label_disk", "InvalidDiskLabel",
+               disk_id=disk_id, label="A" * 65)
+        c.label_disk(disk_id, "Live projects")
+        assert next(d for d in c.disks() if
+                    d["id"] == disk_id)["label"] == "Live projects"
+        assert not source.exists(), "A sticker must not create an image"
         c.insert_disk(disk_id)
+        original_hash = digest(source)
+        c.label_disk(disk_id, "Saved projects")
+        assert digest(source) == original_hash
+        raw = source.read_bytes()
+        header = raw[17 * 21 * 256 + 0x90:17 * 21 * 256 + 0xa0]
+        assert header.decode("ascii") == disk_id[:16].upper()
+        listing = subprocess.check_output(
+            ["c1541", str(source), "-list"], text=True)
+        assert "664 blocks free" in listing.lower(), listing
+        assert len(list((collection / "storage").glob("*.d64"))) == 1
         assert c.status()["inserted_disk_id"] == disk_id
 
         # Independent modifiers, cancellation, and reset's idempotent ID.
@@ -225,7 +248,11 @@ def run():
 
     saved_hash = digest(source)
     with host(output, collection, "second") as c:
-        assert any(d["id"] == disk_id for d in c.disks())
+        assert next(d for d in c.disks() if
+                    d["id"] == disk_id)["label"] == "Saved projects"
+        c.label_disk(disk_id, "")
+        assert next(d for d in c.disks() if d["id"] == disk_id)["label"] is None
+        assert digest(source) == saved_hash
         wait_ready(c, output, "restarted-ready")
         c.insert_disk(disk_id)
         c.type('LOAD "HELLO",8\n')
@@ -255,7 +282,7 @@ def run():
         c.type('SAVE "STILLBLOCKED",8\n')
         wait_ready(c, output, "software-still-protected")
         c.eject_disk()
-        assert digest(software) == original_hash
+        assert digest(software) == protected_hash
 
     print(f"PASS: live controls, reset, persistence, protection; {output}")
 

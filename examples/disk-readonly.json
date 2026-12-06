@@ -1,7 +1,7 @@
 {
   "disks": {
     "original": {
-      "path": "../disks/storage/Example Scratch.d64",
+      "path": "../assets/example-disks/scratch.d64",
       "readonly": true
     }
   },

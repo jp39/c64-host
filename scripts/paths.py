@@ -11,6 +11,6 @@ def host_paths():
         return path if value and path.is_absolute() else Path.home() / fallback
 
     state = base("XDG_STATE_HOME", ".local/state") / "c64-resident"
-    data = base("XDG_DATA_HOME", ".local/share") / "c64-resident"
-    return {"state": state, "data": data, "socket": state / "host.sock",
-            "system": data / "system"}
+    root = Path(__file__).resolve().parents[1]
+    return {"state": state, "socket": state / "host.sock",
+            "storage": state / "disks", "system": root / "assets/system"}

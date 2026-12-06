@@ -24,7 +24,7 @@ into the pinned core's system-data directory; no second ROM directory or
 source-copy staging tree is needed:
 
 ```bash
-roms="${XDG_DATA_HOME:-$HOME/.local/share}/c64-resident/system/vice"
+roms="assets/system/vice"
 mkdir -p "$roms"
 unzip -n -j /path/to/jiffydos-collection.zip \
   JiffyDOS_C64.bin JiffyDOS_1541-II.bin \
@@ -100,7 +100,7 @@ Power-on success means video is available, not that boot has finished.
 ## Install the manual on the shelf
 
 Visit the [official documentation page](https://www.jiffydos.com/). Under
-Documentation, download these links into `bookshelf/jiffydos/`, using
+Documentation, download these links into `assets/bookshelf/jiffydos/`, using
 the local names shown:
 
 | Official link | Local filename |
@@ -122,8 +122,8 @@ filename. This shell fragment refuses to overwrite an existing text file:
 mkdir -p bookshelf
 (
   set -o noclobber
-  pdftotext -layout bookshelf/jiffydos/user-manual.pdf - \
-    > bookshelf/jiffydos.txt
+  pdftotext -layout assets/bookshelf/jiffydos/user-manual.pdf - \
+    > assets/bookshelf/jiffydos.txt
 )
 ```
 

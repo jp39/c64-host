@@ -548,8 +548,13 @@ pub const Server = struct {
             return self.fail(fd, request.id, error.ControlsUnavailable, timer);
         var response: Response = .{ .id = request.id, .ok = true };
         const missing = error.MissingCommandId;
+        var disk_infos: [128]disks.Info = undefined;
+        var disk_labels: [128][disks.max_label]u8 = undefined;
         switch (request.op) {
-            .list_disks => response.disks = controller.catalog.infos.items,
+            .list_disks => response.disks = controller.copyDisks(
+                &disk_infos,
+                &disk_labels,
+            ),
             .status => {
                 response.state = controller.status();
                 response.host_pid = c.getpid();

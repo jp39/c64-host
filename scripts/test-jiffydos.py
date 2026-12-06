@@ -41,7 +41,8 @@ def host(directory, collection, firmware):
     socket = output / "host.sock"
     command = [
         str(ROOT / "zig-out/bin/c64-host"), "--firmware", firmware,
-        "--socket", str(socket), "--disks", str(collection),
+        "--socket", str(socket), "--disks", str(directory / "software"),
+        "--storage-disks", str(collection),
         "--mute", "--save-dir", str(directory / "saves"),
         "--system-dir", str(directory / "system"),
         "--history-ms", "200", "--output", str(output),
@@ -82,8 +83,9 @@ def run():
 
         collection = directory / "disks"
         collection.mkdir()
-        (collection / "storage").mkdir()
-        disk = collection / "storage/speed.d64"
+        storage_id = (
+            "dc56061c52ac3f38d99d57938641d8b0e145166442e94cf9982081920a8b67ec")
+        disk = collection / f"{storage_id}.d64"
         payload = directory / "speed.prg"
         # Ordinary disk-loaded data at $4000, outside BASIC and screen RAM.
         payload.write_bytes(b"\x00\x40" + bytes(range(256)) * 32)

@@ -98,6 +98,8 @@ class Controller:
             receipt = self.command_status(command_id)
             outcome = receipt["command"]
             if outcome["status"] == "failed":
+                if outcome["error"] == "LabelPersistenceUncertain":
+                    raise CommandUncertain(command_id)
                 raise RemoteError(outcome["error"])
             if outcome["status"] == "applied":
                 return receipt
@@ -133,6 +135,9 @@ class Controller:
 
     def insert_disk(self, disk_id, *, readonly=False):
         return self.command("insert_disk", disk_id=disk_id, readonly=readonly)
+
+    def label_disk(self, disk_id, label):
+        return self.command("label_disk", disk_id=disk_id, label=label)
 
     def eject_disk(self):
         return self.command("eject_disk")

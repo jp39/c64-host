@@ -51,7 +51,7 @@ emulation-environment licensing terms. No JiffyDOS ROMs are bundled here.
 
 The official site provides manuals for free local reference but requests
 no rehosting, except for function-key overlays. Downloaded PDFs and extracted
-text remain ignored assets under `bookshelf/jiffydos/`, not project code
+text remain ignored assets under `assets/bookshelf/jiffydos/`, not project code
 or packaged documentation. See [asset provisioning](docs/jiffydos.md).
 
 Official licensing and documentation: https://www.jiffydos.com/
@@ -131,7 +131,7 @@ copyright and notices; they are not covered by this project's MIT license.
 The archive's public availability is not a redistribution grant.
 
 Text downloads are operator-provisioned reference material under ignored
-`bookshelf/`, not vendored source or packaged application data. Preserve their
+`assets/bookshelf/`, not vendored source or packaged application data. Preserve their
 original notices and review use/redistribution rights before bundling manuals
 or publishing excerpts, captures, or broadcasts containing their content.
 

@@ -3,7 +3,15 @@ const script = @import("script.zig");
 const Request = @import("protocol.zig").Request;
 const Catalog = @import("disks.zig").Catalog;
 
-pub const Kind = enum { type, keys, joystick, insert_disk, eject_disk, reset };
+pub const Kind = enum {
+    type,
+    keys,
+    joystick,
+    insert_disk,
+    label_disk,
+    eject_disk,
+    reset,
+};
 
 /// Fixed-size owned commands cross the thread boundary without borrowing JSON.
 pub const Command = struct {
@@ -18,6 +26,8 @@ pub const Command = struct {
     mask: u16 = 0,
     disk: usize = 0,
     readonly: bool = false,
+    label: [@import("disks.zig").max_label]u8 = @splat(0),
+    label_len: usize = 0,
 
     pub fn prepare(request: Request, catalog: *const Catalog) !Command {
         var result: Command = .{ .kind = switch (request.op) {
@@ -25,6 +35,7 @@ pub const Command = struct {
             .keys => .keys,
             .joystick => .joystick,
             .insert_disk => .insert_disk,
+            .label_disk => .label_disk,
             .eject_disk => .eject_disk,
             .reset => .reset,
             else => return error.InvalidOperation,
@@ -82,6 +93,17 @@ pub const Command = struct {
                 const id = request.disk_id orelse return error.MissingDiskId;
                 result.disk = try catalog.find(id);
                 result.readonly = request.readonly orelse false;
+            },
+            .label_disk => {
+                const id = request.disk_id orelse return error.MissingDiskId;
+                result.disk = try catalog.find(id);
+                if (!catalog.isStorage(result.disk)) {
+                    return error.SoftwareReadOnly;
+                }
+                const label = request.label orelse return error.MissingLabel;
+                try @import("disks.zig").validateLabel(label);
+                @memcpy(result.label[0..label.len], label);
+                result.label_len = label.len;
             },
             .eject_disk, .reset => {},
         }

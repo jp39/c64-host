@@ -26,7 +26,7 @@ const Record = struct {
 /// The network worker only submits owned commands and copies receipts.
 /// The main thread alone owns input timing and invokes the core driver.
 pub const Controller = struct {
-    catalog: *const Catalog,
+    catalog: *Catalog,
     mutex: std.Thread.Mutex = .{},
     records: [128]?Record = @splat(null),
     queue: [32]usize = undefined,
@@ -95,6 +95,29 @@ pub const Controller = struct {
         return self.records[index].?.outcome;
     }
 
+    pub fn copyDisks(
+        self: *Controller,
+        infos: *[128]@import("disks.zig").Info,
+        labels: *[128][@import("disks.zig").max_label]u8,
+    ) []const @import("disks.zig").Info {
+        self.mutex.lock();
+        defer self.mutex.unlock();
+        const source = self.catalog.infos.items;
+        for (source, 0..) |info, i| {
+            infos[i] = info;
+            // Software labels and all IDs are immutable arena strings.
+            // Copy mutable storage stickers before releasing the lock;
+            // socket serialization must never borrow a changing label.
+            if (self.catalog.isStorage(i)) {
+                if (info.label) |label| {
+                    @memcpy(labels[i][0..label.len], label);
+                    infos[i].label = labels[i][0..label.len];
+                }
+            }
+        }
+        return infos[0..source.len];
+    }
+
     pub fn status(self: *Controller) State {
         self.mutex.lock();
         defer self.mutex.unlock();
@@ -145,6 +168,13 @@ pub const Controller = struct {
         driver: anytype,
         now: u64,
     ) !void {
+        // A box sticker does not touch the keyboard, current disk, or core.
+        if (command.kind == .label_disk) {
+            return self.catalog.labelDisk(
+                command.disk,
+                command.label[0..command.label_len],
+            );
+        }
         if (!self.owns_controls) {
             try script.cancelControls(driver);
             self.owns_controls = true;
@@ -158,12 +188,13 @@ pub const Controller = struct {
             .insert_disk => {
                 self.state.inserted_disk_id = null;
                 try driver.insertDisk(
-                    self.catalog.path(command.disk),
+                    try self.catalog.prepare(command.disk),
                     self.catalog.readonly(command.disk, command.readonly),
                 );
                 self.state.inserted_disk_id =
                     self.catalog.infos.items[command.disk].id;
             },
+            .label_disk => unreachable,
             .eject_disk => {
                 try driver.ejectDisk();
                 self.state.inserted_disk_id = null;
@@ -216,11 +247,28 @@ const FakeScript = struct {
 };
 
 test "main-thread application, reset, failures, and nonwaiting expiry" {
-    var catalog = try Catalog.init(std.testing.allocator, null);
+    var catalog = try Catalog.init(std.testing.allocator, null, null);
     defer catalog.deinit();
     var controller: Controller = .{ .catalog = &catalog };
     var driver: FakeDriver = .{};
     var script: FakeScript = .{};
+
+    // A worker may serialize a snapshot after the main thread relabels.
+    var sticker = "OLD".*;
+    try catalog.infos.append(catalog.arena.allocator(), .{
+        .id = "immutable-id",
+        .label = &sticker,
+    });
+    try catalog.entries.append(catalog.arena.allocator(), .{
+        .path = "",
+        .slot = 0,
+    });
+    var infos: [128]@import("disks.zig").Info = undefined;
+    var labels: [128][@import("disks.zig").max_label]u8 = undefined;
+    const snapshot = controller.copyDisks(&infos, &labels);
+    @memcpy(&sticker, "NEW");
+    try std.testing.expectEqualStrings("OLD", snapshot[0].label.?);
+
     const first = "11111111111111111111111111111111";
     var press: Command = .{ .kind = .keys, .duration_ms = 100 };
     press.down['a'] = true;
@@ -252,7 +300,7 @@ test "main-thread application, reset, failures, and nonwaiting expiry" {
 }
 
 test "bounded queue, receipts, and idempotent command IDs" {
-    var catalog = try Catalog.init(std.testing.allocator, null);
+    var catalog = try Catalog.init(std.testing.allocator, null, null);
     defer catalog.deinit();
     var controller: Controller = .{ .catalog = &catalog };
     const token = "0123456789abcdef0123456789abcdef";

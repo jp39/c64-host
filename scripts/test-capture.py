@@ -81,6 +81,8 @@ def run(muted):
     command = [
         str(root / "zig-out/bin/c64-host"),
         "--socket", str(path),
+        "--disks", str(output / "software"),
+        "--storage-disks", str(output / "storage"),
         "--script", "examples/demo.json",
         "--seconds", "45",
         "--output", str(output / "host"),
