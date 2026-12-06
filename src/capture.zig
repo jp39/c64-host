@@ -53,8 +53,8 @@ const ImageInfo = struct {
 };
 
 const TextInfo = struct {
-    rows: [text.lines][text.columns]u8,
-    unknown_cells: usize,
+    rows: [text.lines][]const u8,
+    encoding: []const u8 = "unicode",
     captured_ns: u64,
     sequence: u64,
 };
@@ -521,17 +521,17 @@ pub const Server = struct {
         if (result.failure) |err| return self.fail(fd, request.id, err, timer);
 
         // Work from the owned frame on the socket worker, like PNG encoding.
-        const screen = charset.recognize(result.frame) catch |err| {
+        const screen = charset.recognize(result.frame) catch |err|
             return self.fail(fd, request.id, err, timer);
-        };
+        var storage: text.Screen.Storage = undefined;
+        const rows = try screen.utf8(&storage);
         try self.header(fd, .{
             .id = request.id,
             .ok = true,
             .snapshot_ns = result.snapshot_ns,
             .epoch = result.epoch,
             .screen_text = .{
-                .rows = screen.rows,
-                .unknown_cells = screen.unknown_cells,
+                .rows = rows,
                 .captured_ns = result.frame.captured_ns,
                 .sequence = result.frame.sequence,
             },
@@ -676,6 +676,9 @@ test "capture windows and versions are strictly bounded" {
     try std.testing.expectError(error.InvalidAudioWindow, empty.audioMs());
     try std.testing.expectError(error.InvalidAudioWindow, large.audioMs());
     try std.testing.expectError(error.UnsupportedVersion, future.audioMs());
+
+    const text_request: Request = .{ .id = 5, .op = .screen_text };
+    try text_request.validate();
 }
 
 test "audio-only capture needs no video and errors leave no pending copy" {

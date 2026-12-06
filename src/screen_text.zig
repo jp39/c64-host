@@ -1,5 +1,6 @@
 const std = @import("std");
 const Frame = @import("frame.zig").Frame;
+const symbols = @import("text_symbols.zig");
 
 pub const columns = 40;
 pub const lines = 25;
@@ -14,13 +15,29 @@ const top = 35;
 const right = left + columns * cell;
 const bottom = top + lines * cell;
 const unknown = '~';
-const max_unmatched = 20;
 
 pub const Screen = struct {
-    rows: [lines][columns]u8 = undefined,
-    unknown_cells: usize = 0,
-    // Recognition failures, excluding exact ROM graphics shown as '~'.
+    rows: [lines][columns]u21 = undefined,
+    placeholder_count: usize = 0,
+    // Internal recognition failures, excluding recognized ROM symbols.
     unmatched_cells: usize = 0,
+    bank_letters: usize = 0,
+
+    // Four UTF-8 bytes per scalar is sufficient even for legacy symbols
+    // outside the BMP. Storage belongs to the caller until JSON is sent.
+    pub const Storage = [lines][columns * 4]u8;
+
+    pub fn utf8(self: *const Screen, storage: *Storage) ![lines][]const u8 {
+        var rows: [lines][]const u8 = undefined;
+        for (self.rows, storage, &rows) |row, *buffer, *encoded| {
+            var size: usize = 0;
+            for (row) |ch| {
+                size += try std.unicode.utf8Encode(ch, buffer[size..]);
+            }
+            encoded.* = buffer[0..size];
+        }
+        return rows;
+    }
 };
 
 pub const Charset = struct {
@@ -44,9 +61,13 @@ pub const Charset = struct {
         return charset;
     }
 
-    const Match = struct { ch: u8 = unknown, recognized: bool = false };
+    const Match = struct { ch: u21 = unknown, recognized: bool = false };
 
-    fn match(self: *const Charset, bank: usize, mask: u64) Match {
+    fn match(
+        self: *const Charset,
+        bank: usize,
+        mask: u64,
+    ) Match {
         // A reversed space can be the blinking cursor. Neither contains
         // a printable mark, and its location is not inferred here.
         if (mask == 0 or mask == std.math.maxInt(u64)) {
@@ -57,8 +78,24 @@ pub const Charset = struct {
             if (mask != normal and mask != ~normal) continue;
             result.recognized = true;
             const ascii = printable(code, bank) orelse continue;
-            if (result.ch != unknown) return .{};
+            if (result.ch != unknown and result.ch != ascii) return .{};
             result.ch = ascii;
+        }
+        if (result.ch != unknown) return result;
+
+        // Preserve reversed ASCII text as before. For graphics, prefer an
+        // exact visual shape over its inverse (complementary blocks often
+        // have separate Unicode names). Normalize inversion only if needed.
+        for ([_]bool{ false, true }) |inverse| {
+            var candidate: ?u21 = null;
+            for (self.masks[bank], 0..) |normal, code| {
+                const expected = if (inverse) ~normal else normal;
+                if (mask != expected) continue;
+                const ch = symbols.graphic(code, bank) orelse continue;
+                if (candidate != null and candidate.? != ch) return .{};
+                candidate = ch;
+            }
+            if (candidate) |ch| return .{ .ch = ch, .recognized = true };
         }
         return result;
     }
@@ -80,8 +117,20 @@ pub const Charset = struct {
                         .{}
                     else
                         self.match(bank, glyph.mask);
+                    // The banks' primary alphabet provides stronger
+                    // evidence than uppercase aliases or graphic shapes.
+                    if (!glyph.multicolor) {
+                        for (self.masks[bank][1..27]) |letter| {
+                            if (glyph.mask == letter or
+                                glyph.mask == ~letter)
+                            {
+                                screen.bank_letters += 1;
+                                break;
+                            }
+                        }
+                    }
                     screen.rows[y][x] = matched.ch;
-                    if (matched.ch == unknown) screen.unknown_cells += 1;
+                    if (matched.ch == unknown) screen.placeholder_count += 1;
                     if (!matched.recognized) screen.unmatched_cells += 1;
                 }
             }
@@ -91,9 +140,9 @@ pub const Charset = struct {
         const area = columns * lines * cell * cell;
         if (background_pixels <= area / 2) return error.UnrecognizedTextScreen;
         const screen = choose(screens[0], screens[1]);
-        if (screen.unmatched_cells > max_unmatched or !hasText(&screen)) {
-            return error.UnrecognizedTextScreen;
-        }
+        // Keep readable cells even when most of the grid is unknown.
+        // A placeholder is not grounds to discard unrelated valid text.
+        if (!hasText(&screen)) return error.UnrecognizedTextScreen;
         return screen;
     }
 };
@@ -110,8 +159,18 @@ fn printable(code: usize, bank: usize) ?u8 {
 }
 
 fn choose(first: Screen, second: Screen) Screen {
-    if (first.unknown_cells < second.unknown_cells) return first;
-    if (second.unknown_cells < first.unknown_cells) return second;
+    if (first.bank_letters > second.bank_letters) return first;
+    if (second.bank_letters > first.bank_letters) return second;
+    if (first.placeholder_count < second.placeholder_count) return first;
+    if (second.placeholder_count < first.placeholder_count) return second;
+
+    // Unicode graphics can explain the same pixels as the other bank's
+    // letters. Prefer the interpretation with more ordinary text, rather
+    // than replacing an editor's lowercase letters with graphic symbols.
+    const first_text = textCount(&first);
+    const second_text = textCount(&second);
+    if (first_text > second_text) return first;
+    if (second_text > first_text) return second;
 
     // When both banks explain equally many pixels, keep only agreements.
     var result: Screen = .{
@@ -120,20 +179,28 @@ fn choose(first: Screen, second: Screen) Screen {
     for (&result.rows, first.rows, second.rows) |*row, a, b| {
         for (row, a, b) |*ch, left_ch, right_ch| {
             ch.* = if (left_ch == right_ch) left_ch else unknown;
-            if (ch.* == unknown) result.unknown_cells += 1;
-            // Bank ambiguity is not a recognized graphic. Keep rejecting
-            // screens dominated by conflicting uppercase/lowercase readings.
+            if (ch.* == unknown) result.placeholder_count += 1;
+            // Keep ambiguous bank readings as placeholders, and distinguish
+            // them from exact ROM graphics in internal diagnostics.
             if (left_ch != right_ch) result.unmatched_cells += 1;
         }
     }
     return result;
 }
 
-fn hasText(screen: *const Screen) bool {
+fn textCount(screen: *const Screen) usize {
+    var count: usize = 0;
     for (&screen.rows) |row| {
-        for (row) |ch| if (ch != ' ' and ch != unknown) return true;
+        for (row) |ch| {
+            if (ch > ' ' and ch < 0x7f and ch != unknown) count += 1;
+        }
     }
-    return false;
+    return count;
+}
+
+fn hasText(screen: *const Screen) bool {
+    // Graphics alone must not make a bitmap look like readable text.
+    return textCount(screen) > 0;
 }
 
 fn color(frame: Frame, x: usize, y: usize) u24 {
@@ -191,6 +258,93 @@ fn readCell(frame: Frame, column: usize, row: usize, background: u24) Glyph {
     return glyph;
 }
 
+fn expectRow(expected: []const u8, actual: []const u21) !void {
+    var chars = (try std.unicode.Utf8View.init(expected)).iterator();
+    for (actual) |ch| {
+        try std.testing.expectEqual(chars.nextCodepoint(), @as(?u21, ch));
+    }
+    try std.testing.expect(chars.nextCodepoint() == null);
+}
+
+test "Unicode symbols, exact block shapes, and UTF-8 cell boundaries" {
+    var rom: [rom_size]u8 = @splat(0);
+    const a: u64 = 0x1234_5678_9abc_def0;
+    std.mem.writeInt(u64, rom[8..16], a, .big);
+    std.mem.writeInt(u64, rom[2048 + 8 ..][0..8], a ^ 3, .big);
+    const pound: u64 = 0x1020_3040_5060_7080;
+    const fragment: u64 = 0x1122_3344_5566_7788;
+    const heart: u64 = 0x0102_0304_0506_0708;
+    const block: u64 = 0xffff_ffff_0000_0000;
+    for ([_]usize{ 0, 2048 }) |base| {
+        std.mem.writeInt(u64, rom[base + 28 * 8 ..][0..8], pound, .big);
+        std.mem.writeInt(u64, rom[base + 68 * 8 ..][0..8], fragment, .big);
+        std.mem.writeInt(u64, rom[base + 83 * 8 ..][0..8], heart, .big);
+        std.mem.writeInt(u64, rom[base + 97 * 8 ..][0..8], block, .big);
+        std.mem.writeInt(u64, rom[base + 98 * 8 ..][0..8], ~block, .big);
+    }
+    const charset = try Charset.fromRom(&rom);
+
+    try std.testing.expectEqual(@as(u21, 'A'), charset.match(0, ~a).ch);
+    try std.testing.expectEqual(
+        @as(u21, 0x2665),
+        charset.match(0, heart).ch,
+    );
+    try std.testing.expectEqual(
+        @as(u21, 0x00a3),
+        charset.match(0, pound).ch,
+    );
+    try std.testing.expectEqual(
+        @as(u21, 0x1fb77),
+        charset.match(0, fragment).ch,
+    );
+    try std.testing.expectEqual(
+        @as(u21, 0x258c),
+        charset.match(0, block).ch,
+    );
+    try std.testing.expectEqual(
+        @as(u21, 0x2584),
+        charset.match(0, ~block).ch,
+    );
+    try std.testing.expectEqual(@as(?u21, 0x1fb7f), symbols.graphic(122, 0));
+    try std.testing.expectEqual(@as(?u21, 0x2713), symbols.graphic(122, 1));
+
+    // Pixel-identical symbols with conflicting meanings stay unknown.
+    var ambiguous = charset;
+    ambiguous.masks[0][84] = heart;
+    try std.testing.expectEqual(
+        @as(u21, '~'),
+        ambiguous.match(0, heart).ch,
+    );
+    // Duplicate names for the same central line do not create ambiguity.
+    ambiguous = charset;
+    ambiguous.masks[0][64] = heart;
+    ambiguous.masks[0][67] = heart;
+    ambiguous.masks[0][83] = 0;
+    try std.testing.expectEqual(
+        @as(u21, 0x2500),
+        ambiguous.match(0, heart).ch,
+    );
+
+    var screen: Screen = .{};
+    for (&screen.rows) |*row| @memset(row, ' ');
+    screen.rows[0][0] = 'A';
+    screen.rows[0][1] = 0x2665;
+    screen.rows[0][2] = 0x1fb72;
+    screen.rows[0][39] = 0x2190;
+    var storage: Screen.Storage = undefined;
+    const rows = try screen.utf8(&storage);
+    try std.testing.expect(std.unicode.utf8ValidateSlice(rows[0]));
+    try std.testing.expectEqual(
+        @as(usize, columns),
+        try std.unicode.utf8CountCodepoints(rows[0]),
+    );
+    try std.testing.expectEqualStrings("A\u{2665}\u{1fb72}", rows[0][0..8]);
+    try std.testing.expect(std.mem.endsWith(u8, rows[0], "\u{2190}"));
+    try std.testing.expect(hasText(&screen));
+    screen.rows[0][0] = ' ';
+    try std.testing.expect(!hasText(&screen));
+}
+
 test "exact, reverse, cursor, and unknown glyphs from synthetic pixels" {
     var rom: [rom_size]u8 = @splat(0);
     const synthetic_a: u64 = 0x1234_5678_9abc_def0;
@@ -230,12 +384,11 @@ test "exact, reverse, cursor, and unknown glyphs from synthetic pixels" {
     }
 
     const screen = try charset.recognize(frame);
-    try std.testing.expectEqualStrings("AA ~~", screen.rows[0][0..5]);
-    try std.testing.expectEqual(@as(usize, 2), screen.unknown_cells);
-    try std.testing.expectEqualStrings(" " ** columns, &screen.rows[24]);
+    try expectRow("AA ~~", screen.rows[0][0..5]);
+    try std.testing.expectEqual(@as(usize, 2), screen.placeholder_count);
+    try expectRow(" " ** columns, &screen.rows[24]);
 
-    // A directory can contain more than 20 decorative PETSCII cells.
-    // Preserve placeholders, but exact ROM graphics are not failed matches.
+    // Preserve recognized graphics without marking them as failures.
     for (0..32) |x| {
         for (0..64) |bit| {
             const shift: u6 = @intCast(63 - bit);
@@ -246,9 +399,36 @@ test "exact, reverse, cursor, and unknown glyphs from synthetic pixels" {
         }
     }
     const decorated = try charset.recognize(frame);
-    try std.testing.expectEqualStrings("~" ** 32, decorated.rows[1][0..32]);
-    try std.testing.expectEqual(@as(usize, 34), decorated.unknown_cells);
+    try expectRow("\u{250c}" ** 32, decorated.rows[1][0..32]);
+    try std.testing.expectEqual(@as(usize, 2), decorated.placeholder_count);
     try std.testing.expectEqual(@as(usize, 2), decorated.unmatched_cells);
+
+    // A row of genuinely unmatched cells must not discard the readable
+    // first row. The former 20-cell ceiling rejected this partial screen.
+    for (0..columns) |x| {
+        for (0..64) |bit| {
+            const shift: u6 = @intCast(63 - bit);
+            if (((synthetic_a ^ 1) >> shift) & 1 == 0) continue;
+            const offset = (top + 2 * cell + bit / cell) * frame.pitch +
+                (left + x * cell + bit % cell) * 4;
+            pixels[offset] = 1;
+        }
+    }
+    const partial = try charset.recognize(frame);
+    try expectRow("AA ~~", partial.rows[0][0..5]);
+    try expectRow("~" ** columns, &partial.rows[2]);
+    try std.testing.expectEqual(@as(usize, 42), partial.placeholder_count);
+    try std.testing.expectEqual(@as(usize, 42), partial.unmatched_cells);
+
+    // Graphics and unknown cells alone still do not establish readable text.
+    for (0..cell) |dy| {
+        const offset = (top + dy) * frame.pitch + left * 4;
+        @memset(pixels[offset..][0 .. columns * cell * 4], 0);
+    }
+    try std.testing.expectError(
+        error.UnrecognizedTextScreen,
+        charset.recognize(frame),
+    );
 
     @memset(pixels, 0);
     try std.testing.expectError(

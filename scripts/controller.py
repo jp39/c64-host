@@ -10,6 +10,14 @@ else:
     from capture import CaptureError, RemoteError, capture, request
 
 
+def _text_cell(code):
+    if 0x20 <= code <= 0x7e:
+        return True
+    return (code in (0x00a3, 0x03c0, 0x2190, 0x2191, 0x2713) or
+            0x2500 <= code <= 0x259f or 0x25cb <= code <= 0x25ff or
+            0x2660 <= code <= 0x2666 or 0x1fb00 <= code <= 0x1fbff)
+
+
 class CommandUncertain(RuntimeError):
     """The command may have executed; query its ID before making decisions."""
 
@@ -34,8 +42,21 @@ class Controller:
                        request_id=self.request_id)
 
     def screen_text(self):
-        """Read the fixed-width text grid and frame metadata, if enabled."""
-        return self._request("screen_text")
+        """Read Unicode text and symbols, exactly 40 cells per row."""
+        reply = self._request("screen_text")
+        text = reply.get("screen_text")
+        if not isinstance(text, dict):
+            raise CaptureError("Missing host text grid")
+        if text.get("encoding") != "unicode":
+            raise CaptureError("Host lacks Unicode text; save work and "
+                               "restart with a new build")
+        rows = text.get("rows")
+        if (not isinstance(rows, list) or len(rows) != 25 or
+                not all(isinstance(row, str) and len(row) == 40 and
+                        all(_text_cell(ord(ch)) for ch in row)
+                        for row in rows)):
+            raise CaptureError("Invalid host text grid")
+        return reply
 
     def listen(self, audio_ms=3000):
         self.request_id += 1
