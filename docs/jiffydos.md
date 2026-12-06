@@ -24,11 +24,12 @@ into the pinned core's system-data directory; no second ROM directory or
 source-copy staging tree is needed:
 
 ```bash
-mkdir -p state/system/vice
+roms="${XDG_DATA_HOME:-$HOME/.local/share}/c64-resident/system/vice"
+mkdir -p "$roms"
 unzip -n -j /path/to/jiffydos-collection.zip \
   JiffyDOS_C64.bin JiffyDOS_1541-II.bin \
   JiffyDOS_1571_repl310654.bin JiffyDOS_1581.bin \
-  -d state/system/vice
+  -d "$roms"
 ```
 
 This selects only four named files and flattens their paths. `-n` prevents
@@ -52,26 +53,45 @@ All ROMs remain ignored assets, not packaged project content.
 
 ## Select firmware
 
-The model must explicitly choose `power_on({"firmware":"jiffydos"})` or
-`power_on({"firmware":"stock"})` on every call. Missing firmware is a schema
-error, even when the host is already running. There is no resident startup
-default or launcher firmware option. Check `power_status` for active
-firmware and available profiles before choosing.
+The resident launcher prepares the computer before Pi opens. If no host is
+running, it prefers JiffyDOS when the licensed required pair is available;
+otherwise it selects stock before starting. To require a startup profile:
+
+```bash
+./scripts/c64-pi --firmware jiffydos
+# Or, for software that needs the original firmware:
+./scripts/c64-pi --firmware stock
+```
+
+This preference applies only when off. Any responsive running host is
+attached unchanged, even if its firmware differs or is unknown. Explicit
+JiffyDOS without the required pair is an error. A failed JiffyDOS launch is
+never retried with stock. `--attach` requires an existing host and never
+starts one.
+
+The model's separate power tool must explicitly choose
+`power_on({"firmware":"jiffydos"})` or `power_on({"firmware":"stock"})` on
+every call. Missing firmware is a schema error, even when already running;
+there is no tool default. Check `power_status` for active firmware and
+available profiles before choosing.
 
 For operator-only manual startup, the native host accepts a firmware flag:
 
 ```bash
-./zig-out/bin/c64-host --firmware jiffydos --socket state/host.sock
+host_state="${XDG_STATE_HOME:-$HOME/.local/state}/c64-resident"
+mkdir -p "$host_state"
+./zig-out/bin/c64-host --firmware jiffydos --socket "$host_state/host.sock"
 ```
 
 The native host's stock default for standalone use is not used by model
 power-on: the adapter always passes the model's explicit choice.
 
-A matching running machine is reused. A different or unknown active firmware
-returns an error without changing the machine. Save work and explicitly
-power off before changing profiles; no implicit restart or fallback occurs.
-Older hosts report unknown firmware and need an operator-approved rebuild
-and restart for profile selection. Reset keeps the selected firmware.
+For model `power_on` calls, a matching running machine is reused. A
+different or unknown active firmware returns an error without changing the
+machine. Save work and explicitly power off before changing profiles; no
+implicit restart or fallback occurs. Older hosts report unknown firmware
+and need an operator-approved rebuild and restart for profile selection,
+but the launcher can attach to them as-is. Reset keeps the selected firmware.
 
 The core uses true-drive emulation and disables automatic loading warp.
 Wait for the JiffyDOS banner and BASIC READY prompt before entering commands.
@@ -80,7 +100,7 @@ Power-on success means video is available, not that boot has finished.
 ## Install the manual on the shelf
 
 Visit the [official documentation page](https://www.jiffydos.com/). Under
-Documentation, download these links into `state/manuals/jiffydos/`, using
+Documentation, download these links into `bookshelf/jiffydos/`, using
 the local names shown:
 
 | Official link | Local filename |
@@ -99,11 +119,11 @@ With Poppler's `pdftotext` installed, convert the manual to the fixed shelf
 filename. This shell fragment refuses to overwrite an existing text file:
 
 ```bash
-mkdir -p state/manuals
+mkdir -p bookshelf
 (
   set -o noclobber
-  pdftotext -layout state/manuals/jiffydos/user-manual.pdf - \
-    > state/manuals/jiffydos.txt
+  pdftotext -layout bookshelf/jiffydos/user-manual.pdf - \
+    > bookshelf/jiffydos.txt
 )
 ```
 

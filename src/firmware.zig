@@ -5,17 +5,23 @@ pub const Firmware = enum {
     stock,
     jiffydos,
 
-    pub fn validate(self: Firmware) !void {
+    pub fn validate(self: Firmware, system: []const u8) !void {
         if (self == .stock) return;
 
         // The pinned core uses 1541-II for D64 images. It looks for these
         // names beneath the libretro system directory, in its vice folder.
         const files = .{
-            .{ "state/system/vice/JiffyDOS_C64.bin", 8192 },
-            .{ "state/system/vice/JiffyDOS_1541-II.bin", 16384 },
+            .{ "JiffyDOS_C64.bin", 8192 },
+            .{ "JiffyDOS_1541-II.bin", 16384 },
         };
+        var directory = std.fs.cwd().openDir(system, .{}) catch
+            return error.JiffyDosUnavailable;
+        defer directory.close();
+        var vice = directory.openDir("vice", .{}) catch
+            return error.JiffyDosUnavailable;
+        defer vice.close();
         inline for (files) |entry| {
-            const fd = std.posix.open(entry[0], .{
+            const fd = std.posix.openat(vice.fd, entry[0], .{
                 .ACCMODE = .RDONLY,
                 .NOFOLLOW = true,
                 .NONBLOCK = true,

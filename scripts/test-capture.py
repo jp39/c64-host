@@ -76,8 +76,7 @@ def check_audio(data, info):
 
 def run(muted):
     root = Path(__file__).resolve().parents[1]
-    (root / "captures").mkdir(exist_ok=True)
-    output = Path(tempfile.mkdtemp(prefix="capture-", dir=root / "captures"))
+    output = Path(tempfile.mkdtemp(prefix="c64-capture-"))
     path = output / "host.sock"
     command = [
         str(root / "zig-out/bin/c64-host"),
@@ -85,6 +84,8 @@ def run(muted):
         "--script", "examples/demo.json",
         "--seconds", "45",
         "--output", str(output / "host"),
+        "--save-dir", str(output / "saves"),
+        "--system-dir", str(output / "system"),
     ]
     if muted:
         command.append("--mute")

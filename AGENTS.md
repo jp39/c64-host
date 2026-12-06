@@ -11,8 +11,10 @@
   based, not a physical playback timestamp.
 - Live controls use per-key finite deadlines. Input expiry cannot depend
   on socket clients or acquiring their receipt lock. Never retry silently.
-- Live disk commands select catalog working copies, never source originals
-  or client-supplied host paths. Hold the collection lock until VICE stops.
+- Live disk commands select direct catalog images, never client-supplied
+  host paths. Only disks/storage/ is writable; enforce software protection
+  in the host regardless of model flags. Hold the collection lock until
+  VICE stops. Test only with disposable collections; preserve saved disks.
 - Reset preserves disk/eject intent and invalidates media using an epoch.
 - Runtime assets, vendor sources, tools, and captures remain untracked.
 - The resident is stock Pi plus a narrow C64 extension in a separate

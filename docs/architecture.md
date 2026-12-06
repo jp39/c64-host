@@ -75,8 +75,9 @@ Controls use a separate fixed-size FIFO and receipt history. The worker
 validates and owns command data before enqueueing, then returns acceptance
 without waiting for a frame. Only the main thread applies commands. Request
 IDs correlate responses; command IDs provide bounded deduplication and
-application status. Initial catalog scanning/copying happens before emulation,
-not on insertion requests. A working-collection lock outlives the core.
+application status. Initial catalog scanning happens before emulation,
+not on insertion requests. A collection lock outlives the core. Images
+mount directly; only storage/ is writable and software is forced read-only.
 
 See [live control semantics](live-controls.md) and
 [the capture protocol](capture-protocol.md) for exact framing and limits.
@@ -96,8 +97,9 @@ See [live control semantics](live-controls.md) and
 - The model will not receive a generic debugger or arbitrary-path API.
 
 The script format and CLI paths are trusted operator configuration. Live
-commands select prepared catalog working copies by ID and cannot introduce
-host paths. Source originals are never mounted through that interface.
+commands select direct catalog images by ID and cannot introduce host
+paths. Native policy prevents software writes even if a client requests
+a writable mount; storage images retain their changes across sessions.
 These boundaries are not a substitute for OS-level isolation of the core.
 
 Reset clears timed input, typing, SDL audio, recent PCM, and cached pixels.

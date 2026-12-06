@@ -72,6 +72,8 @@ pub const Core = struct {
         allocator: std.mem.Allocator,
         strings: std.mem.Allocator,
         path: []const u8,
+        system_dir: []const u8,
+        save_dir: []const u8,
         viewer: *Viewer,
         clock: *std.time.Timer,
     ) !Core {
@@ -86,8 +88,8 @@ pub const Core = struct {
             .clock = clock,
             .options = std.StringHashMap([:0]const u8).init(allocator),
             .unknown = std.AutoHashMap(c_uint, void).init(allocator),
-            .system_dir = try absoluteZ(strings, "state/system"),
-            .save_dir = try absoluteZ(strings, "state/saves"),
+            .system_dir = try absoluteZ(strings, system_dir),
+            .save_dir = try absoluteZ(strings, save_dir),
             .assets_dir = try absoluteZ(strings, "assets/cores"),
         };
     }

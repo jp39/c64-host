@@ -26,7 +26,9 @@ npm run test:host
 These checks create disposable hosts and fresh disks/state, not connections
 or writes to the operator's running C64. Node tests use scripted loopback
 inference, never paid inference or real account credentials. Runtime output
-is ignored by Git; some integration checks retain artifacts under `captures/`.
+is ignored by Git; integration checks retain artifacts in OS temporary
+directories. Host logs and auxiliary state use the
+[XDG storage layout](storage-layout.md).
 
 ## Automated coverage
 
@@ -41,7 +43,8 @@ is ignored by Git; some integration checks retain artifacts under `captures/`.
 - Physical key mapping, modifier timing, typing cancellation, independent
   key renewal/expiry, joystick expiry, and invalid scenario input.
 - Live command bounds, receipts, deduplication, and scenario takeover.
-- Disk-copy persistence, source symlinks, and collection locking.
+- Direct disk persistence, forced software protection, symlink/hard-link
+  rejection, and collection locking.
 - Capture mailbox ownership, audio-only reads, socket permissions,
   collisions, and replacement-safe cleanup.
 
@@ -51,12 +54,17 @@ is ignored by Git; some integration checks retain artifacts under `captures/`.
 strict tool arguments, sequential native typing batches, cancellation and
 uncertainty without replay, Unix framing/media validation, preview output,
 and native-launch readiness/reuse using a disposable mock executable.
+Startup selects available JiffyDOS or stock, honors explicit stock, and
+attaches without changing a different or unknown running firmware.
 
 Stock-Pi subprocess tests check the actual launcher/extension/provider path:
 HTTP 400/429 errors make one request, preserve useful diagnostics, and omit
 private response fields. Successful requests contain exactly the character
 prompt and fixed C64 declarations, without inherited context, secrets, or
-host paths. These tests do not need VICE.
+host paths. They also check whole-batch rejection and recovery at the
+32-call limit, fatal reused IDs/non-C64 calls/uncertain input, attach-only
+startup failures before inference, and host-free help. These tests do not
+need VICE.
 
 ### Real-core checks
 
@@ -66,13 +74,17 @@ host paths. These tests do not need VICE.
   playback does not mute captured PCM.
 - `test-controls.py`: checks rendered joystick values, independent keyboard
   controls, reset/deduplication/epochs, preserved disk/eject intent, BASIC
-  save/reload across hosts, write protection, and unchanged originals.
+  direct save/reload across hosts, optional storage write protection, and
+  forced software protection even with readonly:false and after reset.
 - `test-screen-text.py`: checks BASIC listings, disk directories, both stock
-  font banks, blank-screen rejection, and screenshot availability afterward.
+  font banks, Unicode symbols including a supplementary-plane fragment,
+  partial text with 40 unmatched multicolor cells, blank-screen rejection,
+  and screenshot availability afterward.
 - `npm run test:host`: runs BASIC entry/save/reset/reload and manual lookup
   through Pi's real Chat Completions adapter. It checks continued frames
-  during inference, protected originals, model-controlled power, and reuse
-  without reset after resident exit. With licensed ROMs installed it also
+  during inference, persistent direct storage, launcher startup before
+  inference, model-controlled power, and reuse without reset after resident
+  exit. With licensed ROMs installed it also
   checks JiffyDOS selection, no-op reuse, and rejection of profile changes
   while running.
 
@@ -82,7 +94,7 @@ These checks validate local protocol behavior, not provider-account access.
 
 Optional licensed-firmware verification:
 `python3 scripts/test-jiffydos.py` checks boot banners, paired drive loading,
-reset/save/reload, protected originals, and load acceleration using fresh
+reset/save/reload, persistent direct disks, and load acceleration using fresh
 hosts/disks. See [JiffyDOS setup](jiffydos.md) for asset provisioning.
 
 ## Recorded timing observations

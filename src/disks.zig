@@ -1,10 +1,15 @@
 const std = @import("std");
 
-pub const Info = struct { id: []const u8, label: []const u8 };
+pub const Info = struct {
+    id: []const u8,
+    label: []const u8,
+    readonly: bool,
+};
 const Entry = struct { path: [:0]const u8 };
 
-/// Scan and prepare copies before emulation starts. Runtime insertion never
-/// scans directories, copies images, or accepts a client-supplied host path.
+/// Mount catalog images directly. Only storage/ is writable; every other
+/// location is software, protected regardless of the model's insert flag.
+/// Scan/validate before emulation; runtime commands accept only catalog IDs.
 pub const Catalog = struct {
     arena: std.heap.ArenaAllocator,
     infos: std.ArrayList(Info) = .empty,
@@ -13,38 +18,38 @@ pub const Catalog = struct {
 
     pub fn init(
         allocator: std.mem.Allocator,
-        source_path: ?[]const u8,
-        state_path: []const u8,
+        collection_path: ?[]const u8,
     ) !Catalog {
         var self: Catalog = .{
             .arena = std.heap.ArenaAllocator.init(allocator),
         };
         errdefer self.deinit();
-        const source = source_path orelse return self;
+        const collection = collection_path orelse return self;
         const strings = self.arena.allocator();
-        var originals = try std.fs.cwd().openDir(source, .{ .iterate = true });
-        defer originals.close();
-        var working = try std.fs.cwd().makeOpenPath(state_path, .{});
-        defer working.close();
-        const root = try originals.realpathAlloc(strings, ".");
-        const state = try working.realpathAlloc(strings, ".");
-        if (within(root, state) or within(state, root)) {
-            return error.OverlappingDiskDirectories;
-        }
-
-        // Lock the working collection for the entire core lifetime. An
-        // advisory lock prevents two cooperative hosts writing one image.
-        const lock = try working.createFile(".lock", .{
-            .truncate = false,
-            .mode = 0o600,
+        var directory = try std.fs.cwd().openDir(collection, .{
+            .iterate = true,
         });
-        self.lock = lock;
-        if (!try lock.tryLock(.exclusive)) return error.DiskStateInUse;
+        defer directory.close();
+        const root = try directory.realpathAlloc(strings, ".");
 
-        var walker = try originals.walk(allocator);
+        // One cooperative host owns the collection until VICE has stopped.
+        // Refuse a symlink or device at the lock path, and never truncate it.
+        const fd = try std.posix.openat(directory.fd, ".lock", .{
+            .ACCMODE = .RDWR,
+            .CREAT = true,
+            .NOFOLLOW = true,
+            .NONBLOCK = true,
+        }, 0o600);
+        const lock: std.fs.File = .{ .handle = fd };
+        self.lock = lock;
+        if ((try lock.stat()).kind != .file) return error.UnsafeDiskLock;
+        if (!try lock.tryLock(.exclusive)) return error.DiskCollectionInUse;
+
+        var walker = try directory.walk(allocator);
         defer walker.deinit();
         while (try walker.next()) |entry| {
-            // Never follow symlink files or symlink directories.
+            // Do not follow symlink files/directories. Writable hard links
+            // could alias a protected software image, so reject them too.
             if (entry.kind != .file) continue;
             if (!std.ascii.endsWithIgnoreCase(entry.path, ".d64")) continue;
             if (self.infos.items.len == 128) return error.TooManyDisks;
@@ -54,45 +59,25 @@ pub const Catalog = struct {
             for (entry.path) |byte| {
                 if (byte < 32 or byte == 127) return error.InvalidDiskLabel;
             }
-            const bytes = try originals.readFileAlloc(
-                allocator,
-                entry.path,
-                1024 * 1024,
-            );
-            defer allocator.free(bytes);
-            if (!validSize(bytes.len)) return error.InvalidDiskSize;
+            const disk_fd = try std.posix.openat(directory.fd, entry.path, .{
+                .ACCMODE = .RDONLY,
+                .NOFOLLOW = true,
+                .NONBLOCK = true,
+            }, 0);
+            const disk: std.fs.File = .{ .handle = disk_fd };
+            defer disk.close();
+            const info = try disk.stat();
+            if (info.kind != .file) return error.UnsafeDiskImage;
+            if (!validSize(info.size)) return error.InvalidDiskSize;
+            if ((try std.posix.fstat(disk_fd)).nlink != 1) {
+                return error.UnsafeDiskImage;
+            }
 
-            const id = try strings.dupe(u8, &digest(entry.path));
-            // Include original contents in the copy key. Replacing a source
-            // image creates a new copy, never overwriting an old saved disk.
-            var hash = std.crypto.hash.sha2.Sha256.init(.{});
-            hash.update(entry.path);
-            hash.update(&.{0});
-            hash.update(bytes);
-            const key = std.fmt.bytesToHex(hash.finalResult(), .lower);
-            const filename = try std.fmt.allocPrint(strings, "{s}.d64", .{
-                key,
-            });
-            var link_buffer: [4096]u8 = undefined;
-            if (working.readLink(filename, &link_buffer)) |_| {
-                return error.UnsafeWorkingDisk;
-            } else |err| {
-                if (err != error.NotLink and err != error.FileNotFound) {
-                    return err;
-                }
-            }
-            if (working.statFile(filename)) |stat| {
-                if (stat.kind != .file or stat.size != bytes.len) {
-                    return error.UnsafeWorkingDisk;
-                }
-            } else |err| switch (err) {
-                error.FileNotFound => try createCopy(working, filename, bytes),
-                else => return err,
-            }
-            const full = try std.fs.path.join(strings, &.{ state, filename });
+            const full = try std.fs.path.join(strings, &.{ root, entry.path });
             try self.infos.append(strings, .{
-                .id = id,
+                .id = try strings.dupe(u8, &digest(entry.path)),
                 .label = try strings.dupe(u8, entry.path),
+                .readonly = !std.mem.startsWith(u8, entry.path, "storage/"),
             });
             try self.entries.append(strings, .{
                 .path = try strings.dupeZ(u8, full),
@@ -112,49 +97,60 @@ pub const Catalog = struct {
         return self.entries.items[index].path;
     }
 
+    pub fn readonly(self: *const Catalog, index: usize, requested: bool) bool {
+        return self.infos.items[index].readonly or requested;
+    }
+
     pub fn deinit(self: *Catalog) void {
         if (self.lock) |lock| lock.close();
         self.arena.deinit();
     }
 };
 
-test "catalog protects originals, preserves saves, and locks working copies" {
+test "direct disk persistence, forced software protection, and locking" {
     const allocator = std.testing.allocator;
     var temporary = std.testing.tmpDir(.{});
     defer temporary.cleanup();
-    try temporary.dir.makePath("originals/nested");
-    const root = try temporary.dir.realpathAlloc(allocator, ".");
+    try temporary.dir.makePath("disks/software");
+    try temporary.dir.makePath("disks/storage");
+    try temporary.dir.makePath("disks/storage-other");
+    const root = try temporary.dir.realpathAlloc(allocator, "disks");
     defer allocator.free(root);
-    const originals = try std.fs.path.join(allocator, &.{ root, "originals" });
-    defer allocator.free(originals);
-    const state = try std.fs.path.join(allocator, &.{ root, "working" });
-    defer allocator.free(state);
     const bytes = try allocator.alloc(u8, 174848);
     defer allocator.free(bytes);
     @memset(bytes, 0);
-    try temporary.dir.writeFile(.{
-        .sub_path = "originals/nested/game.D64",
-        .data = bytes,
-    });
-    try temporary.dir.symLink("nested/game.D64", "originals/link.d64", .{});
+    for ([_][]const u8{
+        "software/game.D64", "storage/work.d64", "storage-other/safe.d64",
+    }) |name| {
+        const path = try std.fs.path.join(allocator, &.{ "disks", name });
+        defer allocator.free(path);
+        try temporary.dir.writeFile(.{ .sub_path = path, .data = bytes });
+    }
+    try temporary.dir.symLink("software/game.D64", "disks/link.d64", .{});
+    try temporary.dir.symLink("software", "disks/linked-dir", .{});
 
-    var first = try Catalog.init(allocator, originals, state);
+    var first = try Catalog.init(allocator, root);
     var closed = false;
     defer if (!closed) first.deinit();
-    try std.testing.expectEqual(@as(usize, 1), first.infos.items.len);
-    try std.testing.expectEqualStrings(
-        "nested/game.D64",
-        first.infos.items[0].label,
-    );
-    const id = try allocator.dupe(u8, first.infos.items[0].id);
-    defer allocator.free(id);
-    const copy_path = try allocator.dupe(u8, first.path(0));
-    defer allocator.free(copy_path);
+    try std.testing.expectEqual(@as(usize, 3), first.infos.items.len);
+    const work = try first.find(&digest("storage/work.d64"));
+    const game = try first.find(&digest("software/game.D64"));
+    const other = try first.find(&digest("storage-other/safe.d64"));
+    try std.testing.expect(!first.readonly(work, false));
+    try std.testing.expect(first.readonly(work, true));
+    try std.testing.expect(first.readonly(game, false));
+    try std.testing.expect(first.readonly(other, false));
+    const expected = try std.fs.path.join(allocator, &.{
+        root, "storage/work.d64",
+    });
+    defer allocator.free(expected);
+    try std.testing.expectEqualStrings(expected, first.path(work));
     try std.testing.expectError(
-        error.DiskStateInUse,
-        Catalog.init(allocator, originals, state),
+        error.DiskCollectionInUse,
+        Catalog.init(allocator, root),
     );
-    const saved = try std.fs.cwd().openFile(copy_path, .{
+
+    const saved = try std.fs.cwd().openFile(first.path(work), .{
         .mode = .read_write,
     });
     try saved.writeAll("SAVED");
@@ -162,29 +158,58 @@ test "catalog protects originals, preserves saves, and locks working copies" {
     first.deinit();
     closed = true;
 
-    var second = try Catalog.init(allocator, originals, state);
+    var second = try Catalog.init(allocator, root);
     defer second.deinit();
-    try std.testing.expectEqualStrings(id, second.infos.items[0].id);
-    const persisted = try std.fs.cwd().readFileAlloc(
+    const persisted = try temporary.dir.readFileAlloc(
         allocator,
-        second.path(0),
+        "disks/storage/work.d64",
         1024 * 1024,
     );
     defer allocator.free(persisted);
     try std.testing.expectEqualStrings("SAVED", persisted[0..5]);
-    const source_bytes = try temporary.dir.readFileAlloc(
-        allocator,
-        "originals/nested/game.D64",
-        1024 * 1024,
-    );
-    defer allocator.free(source_bytes);
-    try std.testing.expectEqualSlices(u8, bytes, source_bytes);
+    const reopened = try second.find(&digest("storage/work.d64"));
+    try std.testing.expectEqualStrings(expected, second.path(reopened));
 }
 
-fn within(parent: []const u8, child: []const u8) bool {
-    if (std.mem.eql(u8, parent, child)) return true;
-    return std.mem.startsWith(u8, child, parent) and
-        (std.mem.eql(u8, parent, "/") or child[parent.len] == '/');
+test "catalog rejects hard-link aliases and unsafe lock paths" {
+    const allocator = std.testing.allocator;
+    var temporary = std.testing.tmpDir(.{});
+    defer temporary.cleanup();
+    try temporary.dir.makePath("disks/storage");
+    const root = try temporary.dir.realpathAlloc(allocator, "disks");
+    defer allocator.free(root);
+    const bytes = try allocator.alloc(u8, 174848);
+    defer allocator.free(bytes);
+    @memset(bytes, 0);
+    try temporary.dir.writeFile(.{
+        .sub_path = "disks/game.d64",
+        .data = bytes,
+    });
+    const game = try std.fs.path.join(allocator, &.{ root, "game.d64" });
+    defer allocator.free(game);
+    const alias = try std.fs.path.join(allocator, &.{
+        root, "storage/alias.d64",
+    });
+    defer allocator.free(alias);
+    try std.posix.link(game, alias);
+
+    try std.testing.expectError(
+        error.UnsafeDiskImage,
+        Catalog.init(allocator, root),
+    );
+
+    try temporary.dir.deleteFile("disks/storage/alias.d64");
+    try temporary.dir.deleteFile("disks/.lock");
+    try temporary.dir.writeFile(.{ .sub_path = "keep", .data = "precious" });
+    try temporary.dir.symLink("../keep", "disks/.lock", .{});
+    if (Catalog.init(allocator, root)) |catalog| {
+        var unexpected = catalog;
+        unexpected.deinit();
+        return error.ExpectedUnsafeLockRejection;
+    } else |_| {}
+    var content: [8]u8 = undefined;
+    const kept = try temporary.dir.readFile("keep", &content);
+    try std.testing.expectEqualStrings("precious", kept);
 }
 
 fn digest(bytes: []const u8) [64]u8 {
@@ -193,32 +218,9 @@ fn digest(bytes: []const u8) [64]u8 {
     return std.fmt.bytesToHex(hash, .lower);
 }
 
-fn validSize(length: usize) bool {
+fn validSize(length: u64) bool {
     return switch (length) {
         174848, 175531, 196608, 197376, 205312, 206114 => true,
         else => false,
     };
-}
-
-fn createCopy(
-    directory: std.fs.Dir,
-    name: []const u8,
-    bytes: []const u8,
-) !void {
-    var nonce: [8]u8 = undefined;
-    std.crypto.random.bytes(&nonce);
-    var buffer: [32]u8 = undefined;
-    const temporary = try std.fmt.bufPrint(&buffer, ".{s}.tmp", .{
-        std.fmt.bytesToHex(nonce, .lower),
-    });
-    const file = try directory.createFile(temporary, .{
-        .exclusive = true,
-        .mode = 0o600,
-    });
-    defer file.close();
-    defer directory.deleteFile(temporary) catch {};
-    try file.writeAll(bytes);
-    try file.sync();
-    // The collection lock excludes another host's competing publication.
-    try directory.rename(temporary, name);
 }

@@ -159,7 +159,7 @@ pub const Controller = struct {
                 self.state.inserted_disk_id = null;
                 try driver.insertDisk(
                     self.catalog.path(command.disk),
-                    command.readonly,
+                    self.catalog.readonly(command.disk, command.readonly),
                 );
                 self.state.inserted_disk_id =
                     self.catalog.infos.items[command.disk].id;
@@ -216,7 +216,7 @@ const FakeScript = struct {
 };
 
 test "main-thread application, reset, failures, and nonwaiting expiry" {
-    var catalog = try Catalog.init(std.testing.allocator, null, "unused");
+    var catalog = try Catalog.init(std.testing.allocator, null);
     defer catalog.deinit();
     var controller: Controller = .{ .catalog = &catalog };
     var driver: FakeDriver = .{};
@@ -252,7 +252,7 @@ test "main-thread application, reset, failures, and nonwaiting expiry" {
 }
 
 test "bounded queue, receipts, and idempotent command IDs" {
-    var catalog = try Catalog.init(std.testing.allocator, null, "unused");
+    var catalog = try Catalog.init(std.testing.allocator, null);
     defer catalog.deinit();
     var controller: Controller = .{ .catalog = &catalog };
     const token = "0123456789abcdef0123456789abcdef";

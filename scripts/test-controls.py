@@ -64,15 +64,17 @@ def digest(path):
 
 
 @contextmanager
-def host(output, originals, working, name):
+def host(output, collection, name):
     path = output / f"{name}.sock"
     environment = dict(os.environ, SDL_VIDEODRIVER="dummy",
                        SDL_AUDIODRIVER="dummy")
     with (output / f"{name}.log").open("w") as log:
         process = subprocess.Popen([
             str(ROOT / "zig-out/bin/c64-host"),
-            "--socket", str(path), "--disks", str(originals),
-            "--disk-state", str(working), "--mute", "--seconds", "120",
+            "--socket", str(path), "--disks", str(collection),
+            "--mute", "--seconds", "120",
+            "--save-dir", str(output / "saves"),
+            "--system-dir", str(output / "system"),
             "--output", str(output / name),
         ], cwd=ROOT, env=environment, stdout=log, stderr=log)
         controller = Controller(path)
@@ -130,25 +132,29 @@ def reject(controller, op, expected, **parameters):
 
 def run():
     global READY
-    (ROOT / "captures").mkdir(exist_ok=True)
-    output = Path(tempfile.mkdtemp(prefix="live-", dir=ROOT / "captures"))
-    originals = output / "originals"
-    originals.mkdir()
-    working = output / "working"
-    source = originals / "work.d64"
+    output = Path(tempfile.mkdtemp(prefix="c64-live-"))
+    collection = output / "disks"
+    (collection / "storage").mkdir(parents=True)
+    (collection / "software").mkdir()
+    source = collection / "storage/work.d64"
     subprocess.run(["c1541", "-format", "LIVE,01", "d64", str(source)],
                    check=True, stdout=subprocess.DEVNULL)
     original_hash = digest(source)
+    software = collection / "software/protected.d64"
+    software.write_bytes(source.read_bytes())
 
-    with host(output, originals, working, "first") as c:
+    with host(output, collection, "first") as c:
         _, boot = snapshot(c, output, "boot")
         READY = patch(screen_rows(boot), 75)
         assert len(set(READY)) > 1, "No visible initial READY template"
         wait_ready(c, output, "initial-ready")
         disks = c.disks()
-        assert len(disks) == 1 and disks[0]["label"] == "work.d64"
-        assert set(disks[0]) == {"id", "label"}
-        disk_id = disks[0]["id"]
+        assert len(disks) == 2
+        disk = next(d for d in disks if d["label"] == "storage/work.d64")
+        protected = next(d for d in disks if d["readonly"])
+        assert set(disk) == {"id", "label", "readonly"}
+        assert not disk["readonly"]
+        disk_id = disk["id"]
         reject(c, "keys", "MissingDuration", down=["a"])
         reject(c, "keys", "ConflictingKeys", down=["a"], up=["a"],
                duration_ms=100)
@@ -208,7 +214,7 @@ def run():
         saved_rows = screen_rows((output / "saved.png").read_bytes())
         expected = patch(saved_rows, 83, x=112, width=72)
         assert len(set(expected)) > 1
-        assert digest(source) == original_hash
+        assert digest(source) != original_hash
         c.eject_disk()
         c.reset()
         time.sleep(2)
@@ -217,8 +223,9 @@ def run():
         c.type('LOAD "HELLO",8\n')
         wait_ready(c, output, "reset-ejected")
 
-    with host(output, originals, working, "second") as c:
-        assert c.disks()[0]["id"] == disk_id
+    saved_hash = digest(source)
+    with host(output, collection, "second") as c:
+        assert any(d["id"] == disk_id for d in c.disks())
         wait_ready(c, output, "restarted-ready")
         c.insert_disk(disk_id)
         c.type('LOAD "HELLO",8\n')
@@ -229,15 +236,26 @@ def run():
         assert any(patch(rows, y, width=72) == expected
                    for y in range(35, 235, 8)), "No rendered LIVE DISK output"
         c.insert_disk(disk_id, readonly=True)
-        before = {path.name: digest(path) for path in working.glob("*.d64")}
+        before = digest(source)
         c.type('SAVE "BLOCK",8\n')
         wait_ready(c, output, "write-rejected")
         c.type('10 OPEN 1,8,15:INPUT#1,A,B$,C,D:PRINT A;B$:CLOSE 1\nRUN\n')
         wait_ready(c, output, "protected")
         c.eject_disk()
-        after = {path.name: digest(path) for path in working.glob("*.d64")}
-        assert before == after
-        assert digest(source) == original_hash
+        assert digest(source) == before == saved_hash
+
+        # Software must be protected even when the client explicitly asks
+        # for writes. The fixture file is OS-writable to test host policy.
+        c.insert_disk(protected["id"], readonly=False)
+        c.type('SAVE "FORBIDDEN",8\n')
+        wait_ready(c, output, "software-write-rejected")
+        c.reset()
+        time.sleep(2)
+        wait_ready(c, output, "software-reset")
+        c.type('SAVE "STILLBLOCKED",8\n')
+        wait_ready(c, output, "software-still-protected")
+        c.eject_disk()
+        assert digest(software) == original_hash
 
     print(f"PASS: live controls, reset, persistence, protection; {output}")
 

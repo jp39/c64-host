@@ -92,8 +92,9 @@ const Arguments = struct {
     socket: ?[]const u8 = null,
     text_charset: ?[]const u8 = null,
     disks: ?[]const u8 = null,
-    disk_state: []const u8 = "state/disks",
-    output: []const u8 = "captures/latest",
+    output: []const u8 = "",
+    system_dir: []const u8 = "",
+    save_dir: []const u8 = "",
     seconds: ?f64 = null,
     mute: bool = false,
     history_ms: u32 = @import("history.zig").default_ms,
@@ -109,7 +110,7 @@ fn parseArguments(args: []const [:0]u8) !?Arguments {
             std.debug.print(
                 "Usage: c64-host [--core FILE] [--script FILE] " ++
                     "[--seconds N] [--output DIR] [--socket PATH] " ++
-                    "[--disks DIR] [--disk-state DIR] " ++
+                    "[--disks DIR] [--system-dir DIR] [--save-dir DIR] " ++
                     "[--text-charset FILE] [--history-ms N] " ++
                     "[--firmware stock|jiffydos] [--mute]\n",
                 .{},
@@ -133,7 +134,7 @@ fn parseArguments(args: []const [:0]u8) !?Arguments {
         } else if (std.mem.eql(u8, flag, "--disks")) {
             result.disks = value;
         } else if (std.mem.eql(u8, flag, "--disk-state")) {
-            result.disk_state = value;
+            return error.RetiredDiskStateOption;
         } else if (std.mem.eql(u8, flag, "--socket")) {
             result.socket = value;
         } else if (std.mem.eql(u8, flag, "--text-charset")) {
@@ -148,6 +149,10 @@ fn parseArguments(args: []const [:0]u8) !?Arguments {
                 @import("firmware.zig").Firmware,
                 value,
             ) orelse return error.InvalidFirmware;
+        } else if (std.mem.eql(u8, flag, "--system-dir")) {
+            result.system_dir = value;
+        } else if (std.mem.eql(u8, flag, "--save-dir")) {
+            result.save_dir = value;
         } else if (std.mem.eql(u8, flag, "--output")) {
             result.output = value;
         } else if (std.mem.eql(u8, flag, "--seconds")) {
@@ -235,14 +240,31 @@ fn loadTextCharset(
     };
 }
 
-fn run(allocator: std.mem.Allocator, args: Arguments) !void {
+fn run(allocator: std.mem.Allocator, requested: Arguments) !void {
     // Configuration strings can outlive individual callbacks. Keep them in
     // an arena that is released only after the core and worker have stopped.
     var arena = std.heap.ArenaAllocator.init(allocator);
     defer arena.deinit();
     const strings = arena.allocator();
 
-    try args.firmware.validate();
+    var args = requested;
+    const paths = @import("paths.zig");
+    const state = try paths.directory(
+        strings,
+        "XDG_STATE_HOME",
+        ".local/state",
+    );
+    const data = try paths.directory(strings, "XDG_DATA_HOME", ".local/share");
+    if (args.system_dir.len == 0) {
+        args.system_dir = try std.fs.path.join(strings, &.{ data, "system" });
+    }
+    if (args.save_dir.len == 0) {
+        args.save_dir = try std.fs.path.join(strings, &.{ state, "saves" });
+    }
+    if (args.output.len == 0) {
+        args.output = try std.fs.path.join(strings, &.{ state, "latest" });
+    }
+    try args.firmware.validate(args.system_dir);
     const charset = try loadTextCharset(allocator, args);
 
     var config: script_module.Config = .{};
@@ -273,8 +295,8 @@ fn run(allocator: std.mem.Allocator, args: Arguments) !void {
     defer script.deinit();
 
     const directories = [_][]const u8{
-        "state/system",
-        "state/saves",
+        args.system_dir,
+        args.save_dir,
         "assets/cores",
         args.output,
     };
@@ -289,7 +311,7 @@ fn run(allocator: std.mem.Allocator, args: Arguments) !void {
     };
     defer capture.deinit();
 
-    var catalog = try Catalog.init(allocator, args.disks, args.disk_state);
+    var catalog = try Catalog.init(allocator, args.disks);
     defer catalog.deinit();
     var controller: Controller = .{ .catalog = &catalog };
 
@@ -298,7 +320,15 @@ fn run(allocator: std.mem.Allocator, args: Arguments) !void {
     var viewer = try Viewer.init(args.mute);
     defer viewer.deinit();
 
-    var core = try Core.init(allocator, strings, args.core, &viewer, &clock);
+    var core = try Core.init(
+        allocator,
+        strings,
+        args.core,
+        args.system_dir,
+        args.save_dir,
+        &viewer,
+        &clock,
+    );
     defer core.deinit();
     core.firmware = args.firmware;
     core.history.milliseconds = args.history_ms;

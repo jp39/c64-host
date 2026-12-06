@@ -30,26 +30,34 @@ Optional reference books for the resident. Download both guides with:
 ```
 
 No Pi session or login is needed. The guides are saved in Git-ignored
-`state/manuals/` and are not covered by this project's MIT license.
+`bookshelf/` and are not covered by this project's MIT license.
+For native assembler/editor help, see the optional
+[Turbo Macro Pro shelf reference](docs/turbo-macro-pro.md).
 
 For optional JiffyDOS manuals and licensed ROM purchases, see
-[JiffyDOS setup](docs/jiffydos.md). Once the licensed ROMs are installed,
-the model must choose `firmware: "stock"` or `firmware: "jiffydos"` on every
-power-on call. There is no resident startup default. Changing firmware
-requires saving and explicitly powering off.
+[JiffyDOS setup](docs/jiffydos.md). New resident hosts prefer JiffyDOS when
+the licensed ROM pair is available, otherwise stock. Use
+`./scripts/c64-pi --firmware stock` to choose stock for a new host.
+Existing hosts are always reused without changing firmware. The model's
+`power_on` tool still requires an explicit firmware choice on every call;
+changing firmware requires saving and explicitly powering off.
 
 ## Download disk images
 
 1. Download a `.d64`, such as the freeware `frogs.d64` from the developer's
    [FROGS download page](https://frogs.drwuro.com/#DOWNLOAD). If it's in a ZIP,
    extract the `.d64` first.
-2. Put it in `disks/` in the repository root (create the folder if needed).
-3. [Start the resident](#start-the-resident) and ask it to power on, list
-   the disks, and load a program from one. If the C64 is already running,
-   power it off first so the next power-on finds the new disk.
+2. Put software in `disks/software/` in the repository root. Put writable
+   project/storage images in `disks/storage/` (create folders if needed).
+3. [Start the resident](#start-the-resident) and ask it to list the disks
+   and load a program from one. If the C64 is already running, save your
+   work and power it off first so the next startup finds the new disk.
 
-The host uses working copies, not your original images. If you start the
-host directly, pass `--disks disks` to make the images available.
+The host mounts these files directly: software is always write-protected,
+while images under `storage/` keep changes across sessions. No working-copy
+directory is created. All other collection paths are read-only by default.
+If starting the host directly, pass `--disks disks`. See
+[disk layout and migration](docs/live-controls.md#disk-collection-and-persistence).
 
 ## Start the resident
 
@@ -61,10 +69,11 @@ Then launch the resident:
 ```
 
 In Pi, use `/login` to sign in and `/model` to choose an image-capable
-model. The C64 starts off unless a host is already running. Ask the model
-to power on when you want to use it. Use `/logout` to sign out. Exiting Pi
-leaves a powered-on C64 running. Reopen a conversation with
-`./scripts/c64-pi --resume`.
+model. The launcher starts the C64 before opening Pi, or attaches to an
+existing host without resetting it. New hosts wait for video readiness;
+the model should still wait for BASIC's READY prompt before typing.
+Use `/logout` to sign out. Exiting Pi leaves the C64 running. Reopen a
+conversation with `./scripts/c64-pi --resume`.
 
 The resident uses the C64 theme by default. Change it in Pi under
 `/settings` → **Theme**. Use `/c64` to preview tool results without asking
@@ -75,6 +84,16 @@ The model can inspect recent motion with
 is retained for 10 seconds by default, within a 256 MiB pixel budget.
 Use `./scripts/c64-pi --history-ms 5000` to choose a shorter window when
 starting a new host; this does not reconfigure a host already running.
+
+## Storage locations
+
+`disks/` and `bookshelf/` stay beside the code and are ignored by Git.
+Host state and logs now live under `~/.local/state/c64-resident/`, and
+licensed ROMs under `~/.local/share/c64-resident/system/vice/`.
+`XDG_STATE_HOME` and `XDG_DATA_HOME` can override those roots. Pi's profile,
+sessions, and work directory remain separate. See
+[storage layout and migration](docs/storage-layout.md) for all paths,
+operator overrides, and recovery records.
 
 ## More details
 

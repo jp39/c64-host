@@ -3,20 +3,26 @@
 ## Start a controllable host
 
 ```bash
-mkdir -p disks state
-# Put your legally obtained .d64 images in disks/ or its subdirectories.
-./zig-out/bin/c64-host --socket state/host.sock --disks disks
+mkdir -p disks/software disks/storage state
+# Software is protected; storage images are writable and persistent.
+host_state="${XDG_STATE_HOME:-$HOME/.local/state}/c64-resident"
+mkdir -p "$host_state"
+./zig-out/bin/c64-host --socket "$host_state/host.sock" --disks disks
 ```
 
-The host scans the source folder once at startup. No manually maintained
-catalog is needed. It copies supported images into `state/disks/` before
-emulation starts, reusing existing working copies on later launches.
-Use `--disk-state DIR` to choose another working collection.
+The host scans the collection once at startup and mounts images directly.
+No copies, overlays, or working-state directory are created. Only images
+under the collection's exact `storage/` subdirectory are writable; all
+other paths are software and forced read-only, regardless of client flags.
+The recommended layout is `disks/software/` and `disks/storage/`.
 
-The host opens only working copies in VICE, never the supplied originals.
-The model sees IDs and relative filename labels, not absolute paths or files
-inside disk images. The default `disks/` and all `state/` files are ignored
-by Git. Keep private assets outside version control when choosing other paths.
+The model sees IDs, relative filename labels, and the enforced `readonly`
+policy, not host paths or files inside disk images. `readonly:true` can
+add protection for storage, but `readonly:false` cannot remove software
+protection. Make software files OS-read-only too for defense in depth.
+The default `disks/` and `bookshelf/` are ignored by Git. Runtime state
+lives outside the repository; see [storage layout](storage-layout.md). Keep
+private assets outside version control when choosing other paths.
 
 ## Controller SDK
 
@@ -26,7 +32,7 @@ The optional SDK uses only the Python 3 standard library:
 # With scripts/ on the Python import path:
 from controller import Controller
 
-c = Controller("state/host.sock")
+c = Controller()  # Shared XDG default; explicit socket paths also work.
 metadata, png, wav = c.observe(audio_ms=2000)
 
 # First inspect the screen and wait for BASIC's READY prompt.
@@ -122,7 +128,7 @@ Every operation below also requires `id` and `command_id`:
 | --- | --- | --- |
 | `type` | `text` | Type 1–256 ASCII bytes through physical key events. |
 | `joystick` | `port`, `buttons`, `duration_ms` | Hold controls on port 1 or 2. |
-| `insert_disk` | `disk_id`, optional `readonly` | Insert a catalog working copy. |
+| `insert_disk` | `disk_id`, optional `readonly` | Insert a direct catalog disk. |
 | `eject_disk` | None | Eject the current disk without deleting it. |
 | `reset` | None | Reset the emulated computer, not the host process. |
 
@@ -211,23 +217,42 @@ extensions, and rejects unsupported/malformed D64 sizes. Limits are 128
 images and 256-byte UTF-8 relative labels without control characters.
 New files become available on the next host launch, not through a live scan.
 
-IDs are SHA-256 hashes of relative filenames. Copy names also incorporate
-the original image contents. IDs survive moving the collection, provided
-relative names remain the same. Renaming a file creates a new identity.
-Replacing original contents creates a new working copy; older saved copies
-are preserved, not silently overwritten or migrated.
+IDs are SHA-256 hashes of relative filenames. IDs survive moving the whole
+collection or editing a disk, provided relative names remain the same.
+Renaming a file creates a new identity; ask for the catalog again rather
+than reusing IDs saved before a layout migration.
 
-Initial copies are published by atomic rename. Existing working copies
-must be regular files of the expected size; symlink or truncated copies
-are rejected, not repaired over your saves. The host holds an advisory lock
-on the working collection until VICE is stopped. Two cooperating hosts
-cannot use the same working directory simultaneously.
+Images must be regular files of the expected size. Symlink entries and
+directories are skipped; hard-linked images are rejected so a writable
+storage alias cannot bypass software protection. No disk is overwritten,
+repaired, formatted, or copied during scanning. The host holds an advisory
+lock on `disks/.lock` until VICE stops. Two cooperating hosts cannot use the
+same collection simultaneously. Keep it operator-owned and private: path
+races and crash consistency are not solved by an advisory lock.
 
-Source and working directories must not overlap. Keep both operator-owned
-and private if other local users are untrusted. Filesystem race protection
-and disk write crash consistency are not equivalent to a full OS sandbox.
-`readonly: true` asks VICE to protect the working copy; originals are protected
-by never mounting them regardless of this flag.
+Software is always protected by VICE through the native catalog policy.
+`readonly:true` adds the same protection to a storage disk. For software
+that needs high-score/settings writes, explicitly provision a separate
+writable image under `storage/`; never disable the protection of the
+software image. Normal storage disks are the actual saved data, not
+throwaway originals. Back them up like other user documents.
+
+### Migrating the old working-copy layout
+
+`--disk-state` is removed and rejected by both launchers. Before upgrading,
+save your work and stop the host. For each old catalog image, its working
+copy key was SHA-256(relative path + NUL + original file bytes). Inspect
+those files before moving anything: modified working copies contain saves.
+Move the latest storage images into `disks/storage/`, and software images
+into `disks/software/`. Preserve modified software copies separately under
+`storage/` if any exist. Keep unmatched old copies until identified.
+Verify hashes and saved disk directories, then remove only confirmed
+redundant working copies. Never replace a saved disk with its blank source.
+
+The local installation was migrated with a checksum manifest and a small
+backup of superseded blank source disks in the XDG state `migrations/`
+directory (see [storage layout](storage-layout.md)). Those are
+one-time recovery records, not an active working-copy directory.
 
 ## Reset and ownership
 
@@ -242,11 +267,11 @@ media and preserves eject intent, avoiding stale captures/audio and unwanted
 reinsertion of an ejected image. Observe may briefly return `NoVideoFrame`
 or `NoAudioSamples`; a reset acknowledgment is not a boot-complete event.
 
-Reset preserves the inserted working disk and its protection setting, or
+Reset preserves the inserted disk and its protection setting, or
 keeps the drive ejected if it was ejected. It does not roll back disk writes,
 restore machine snapshots, or restart the host. Unsaved RAM is lost. Reset
-or ejection during a write can corrupt a working disk; observe disk activity
-and READY where appropriate. Supplied originals remain untouched.
+or ejection during a write can corrupt a storage disk; observe disk activity
+and READY where appropriate. Software remains protected; storage retains\nits changes.
 
 A hung C64 program can be reset. A core stuck inside `retro_run` cannot
 process a queued reset; that needs operator-level host recovery or a future

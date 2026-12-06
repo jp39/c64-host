@@ -7,6 +7,11 @@ from pathlib import Path
 import socket
 import struct
 
+if __package__:
+    from .paths import host_paths
+else:
+    from paths import host_paths
+
 
 class CaptureError(RuntimeError):
     pass
@@ -97,8 +102,10 @@ def capture(socket_path, *, audio_ms=None, listen=False, request_id=1,
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--socket", default="state/host.sock")
-    parser.add_argument("--output", type=Path, default=Path("captures/live"))
+    paths = host_paths()
+    parser.add_argument("--socket", default=str(paths["socket"]))
+    parser.add_argument("--output", type=Path,
+                        default=paths["state"] / "captures/live")
     parser.add_argument("--audio-ms", type=int)
     parser.add_argument("--listen", action="store_true", help="Audio only")
     parser.add_argument("--history-ms", type=int)

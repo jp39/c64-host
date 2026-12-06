@@ -8,7 +8,9 @@ These operations are read-only. The socket also supports
 Run the host from the repository root:
 
 ```bash
-./zig-out/bin/c64-host --socket state/host.sock \
+host_state="${XDG_STATE_HOME:-$HOME/.local/state}/c64-resident"
+mkdir -p "$host_state"
+./zig-out/bin/c64-host --socket "$host_state/host.sock" \
   --script examples/demo.json
 ```
 
@@ -119,21 +121,32 @@ returns `ScreenTextDisabled`. To supply a different local ROM file, start
 the host with `--text-charset /path/to/chargen`.
 
 `{"id":1,"op":"screen_text"}` returns JSON only. The `screen_text` object
-contains `rows` (25 strings of 40 ASCII characters, with spaces retained),
-`unknown_cells`, `captured_ns`, and `sequence`. The usual response
+contains `rows` (25 strings of 40 cells, with spaces retained), `encoding`,
+`captured_ns`, and `sequence`. Text always includes
+recognized stock-ROM Unicode symbols, with the fixed marker
+`encoding:"unicode"`; there is no format flag or ASCII mode. Each row
+contains 40 Unicode scalar values, not necessarily 40 bytes or UTF-16 code
+units.
+See [symbol mapping and compatibility](text-symbols.md). The usual response
 `snapshot_ns` and `epoch` apply. From Python, use
-`Controller(socket_path).screen_text()["screen_text"]`.
+`Controller(socket_path).screen_text()["screen_text"]`. Placeholder and
+recognition-quality counters are not part of the response.
 
 The worker matches 8×8 tiles from the default 384×272 bordered PAL frame
 against both stock font banks. It finds the background by pixel frequency,
 allows a different ink color per cell, and recognizes reversed glyphs. A
 blinking block cursor reads as a space. Unmatched or ambiguous cells are
-`~`; non-ASCII symbols are not decoded. Exact ROM graphics also return
-`~`, but do not count as recognition failures. Blank screens, unsupported
-geometry, or too many unmatched tiles return an error. This is pixel
-recognition, not a VIC-II mode check: sprites, custom fonts, split screens, and bitmap
-graphics can obscure text or look like it. Use `observe` for screenshots
-when the result is incomplete or uncertain.
+`~`. Recognized graphics use standard Unicode symbols where unambiguous.
+There is no ceiling on unreadable cells: preserve any confidently readable
+text and leave holes where recognition failed. The unmatched-cell count is an internal
+diagnostic; no quality counters are sent to the model.
+
+Blank screens, unsupported geometry/borders, a failed background check, or
+no confidently readable text still return an error. This is pixel
+recognition, not a VIC-II mode check: sprites, custom fonts, split screens,
+and bitmap graphics can obscure text or look like it. Request an image
+when unreadable cells affect the task; incomplete text does not trigger an
+automatic screenshot fallback.
 
 ## Request framing
 
@@ -292,5 +305,5 @@ suppressed and the core starts producing fresh output.
 
 See [verification](results.md) for commands, dependencies, and capture/text
 test coverage. Capture integration checks retain artifacts under ignored
-`captures/capture-*` directories. SDL dummy drivers do not test physical
+OS temporary `c64-capture-*` directories. SDL dummy drivers do not test physical
 speaker or display quality.

@@ -6,8 +6,10 @@ import uuid
 
 if __package__:
     from .capture import CaptureError, RemoteError, capture, request
+    from .paths import host_paths
 else:
     from capture import CaptureError, RemoteError, capture, request
+    from paths import host_paths
 
 
 def _text_cell(code):
@@ -27,8 +29,9 @@ class CommandUncertain(RuntimeError):
 
 
 class Controller:
-    def __init__(self, socket_path="state/host.sock"):
-        self.socket_path = socket_path
+    def __init__(self, socket_path=None):
+        self.socket_path = socket_path if socket_path is not None else str(
+            host_paths()["socket"])
         self.request_id = 0
 
     def _request(self, op, **parameters):

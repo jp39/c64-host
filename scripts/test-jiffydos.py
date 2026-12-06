@@ -4,6 +4,7 @@
 from contextlib import contextmanager
 import hashlib
 import os
+import shutil
 from pathlib import Path
 import subprocess
 import tempfile
@@ -11,6 +12,7 @@ import time
 
 from capture import RemoteError
 from controller import Controller
+from paths import host_paths
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -33,14 +35,15 @@ def wait_ready(process, controller, timeout=60):
 
 
 @contextmanager
-def host(directory, originals, firmware):
+def host(directory, collection, firmware):
     output = directory / firmware
     output.mkdir()
     socket = output / "host.sock"
     command = [
         str(ROOT / "zig-out/bin/c64-host"), "--firmware", firmware,
-        "--socket", str(socket), "--disks", str(originals),
-        "--disk-state", str(directory / "working"), "--mute",
+        "--socket", str(socket), "--disks", str(collection),
+        "--mute", "--save-dir", str(directory / "saves"),
+        "--system-dir", str(directory / "system"),
         "--history-ms", "200", "--output", str(output),
     ]
     environment = dict(os.environ, SDL_VIDEODRIVER="dummy",
@@ -66,13 +69,21 @@ def run():
         # Missing assets must fail before boot, not silently use stock.
         rejected = subprocess.run([
             str(ROOT / "zig-out/bin/c64-host"), "--firmware", "jiffydos",
+            "--system-dir", str(directory / "missing-system"),
         ], cwd=directory, capture_output=True, text=True, timeout=5)
         assert rejected.returncode != 0
         assert "JiffyDosUnavailable" in rejected.stderr
 
-        originals = directory / "originals"
-        originals.mkdir()
-        disk = originals / "speed.d64"
+        # Tests use owned ROM copies, never write the installed asset tree.
+        system = directory / "system/vice"
+        system.mkdir(parents=True)
+        for source in (host_paths()["system"] / "vice").glob("JiffyDOS*.bin"):
+            shutil.copyfile(source, system / source.name)
+
+        collection = directory / "disks"
+        collection.mkdir()
+        (collection / "storage").mkdir()
+        disk = collection / "storage/speed.d64"
         payload = directory / "speed.prg"
         # Ordinary disk-loaded data at $4000, outside BASIC and screen RAM.
         payload.write_bytes(b"\x00\x40" + bytes(range(256)) * 32)
@@ -84,7 +95,7 @@ def run():
         times = {}
 
         for firmware in ("stock", "jiffydos"):
-            with host(directory, originals, firmware) as (process, c):
+            with host(directory, collection, firmware) as (process, c):
                 rows = wait_ready(process, c)
                 banner = any("JIFFYDOS V6.01" in row for row in rows)
                 assert banner == (firmware == "jiffydos")
@@ -114,13 +125,17 @@ def run():
                     rows = wait_ready(process, c)
                     assert "JIFFY SAVE" in rows
 
-            assert hashlib.sha256(disk.read_bytes()).digest() == original_hash
+            current_hash = hashlib.sha256(disk.read_bytes()).digest()
+            if firmware == "stock":
+                assert current_hash == original_hash
+            else:
+                assert current_hash != original_hash
 
         ratio = times["stock"] / times["jiffydos"]
         assert ratio > 2, f"No substantial load acceleration: {times}"
         print(f"PASS: stock {times['stock']:.2f}s; "
               f"JiffyDOS {times['jiffydos']:.2f}s; {ratio:.1f}x faster "
-              "including typing; save/reset/reload and originals verified")
+              "including typing; direct save/reset/reload verified")
 
 
 if __name__ == "__main__":
