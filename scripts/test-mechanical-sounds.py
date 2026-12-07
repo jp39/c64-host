@@ -92,8 +92,20 @@ def main():
         c.keys(release_all=True)
         time.sleep(0.09)
         assert audio(c, output, "key-up", 150) > 1000
+
+        # Exercise the resident scheduler, including repeated keys, Shift
+        # punctuation, and line boundaries. Inspect actual rendered text,
+        # not command completion as a proxy for successful keyboard scans.
+        time.sleep(3.2)
+        text = '10 PRINT "AA!!??<>"\nRUN\n'
+        c.type(text)
+        rows = c.screen_text()["screen_text"]["rows"]
+        assert '10 PRINT "AA!!??<>"' in [row.rstrip() for row in rows]
+        assert "AA!!??<>" in [row.rstrip() for row in rows]
+        audio(c, output, "resident-typing", 5000)
     assert events(output, "keyboard") == {
-        "keyboard": 2, "joystick": 0, "power": 0}
+        "keyboard": 2 + len(text) * 2 + 8 * 2,
+        "joystick": 0, "power": 0}
 
     with host(output, "joystick") as c:
         c.joystick(2, ["right", "fire"], duration_ms=1500)

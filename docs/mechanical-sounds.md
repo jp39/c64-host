@@ -36,6 +36,13 @@ There are no downloads or decoders in the native host.
 - Holds and autorepeat: keeping a contact down or renewing an unchanged
   deadline does not make another sound. C64 software autorepeat is not a
   physical key movement.
+- Resident text entry: modifier setup/release guards remain 40 ms. Key
+  dwell favors 60 ms, sometimes 80 or 100 ms; released-key gaps favor
+  20 ms, sometimes 40 ms, with brief 80 ms pauses at some spaces and
+  80–120 ms at line boundaries. Frame scheduling quantizes these targets;
+  stalls stretch typing rather than replaying scans. Text is unchanged,
+  and sounds follow the resulting real edges, not a separate sound timer.
+  Operator action scripts retain their fixed cadence.
 - Power: a rocker impact accompanies new-host startup and graceful shutdown.
   Attaching, redundant power commands, and reset do not click the rocker.
   Shutdown discards queued SID audio and plays a short switch-only tail.
@@ -47,6 +54,13 @@ used by speakers and WAV capture. `--mute` silences speakers, not captures.
 The power-off tail is local playback only: the machine and capture service
 are already stopped, so no fictitious future core audio is put in history.
 The resident still does not receive native WAV files through its model tool.
+
+An edge starts a voice in the next generated PCM buffer. Physical playback
+is later: SDL primes an 80 ms queue and requests 1024-sample device buffers,
+with additional device/backend latency possible. Capture timestamps describe
+sample windows, not the instant sound reaches a speaker. A consistent delay
+is not drift; underrun and queue-reset metrics help diagnose discontinuities.
+No independent impact-onset jitter compensates for that playback delay.
 
 Use these operator flags with either `scripts/c64-pi` or the native host:
 
@@ -109,6 +123,7 @@ python3 scripts/test-mechanical-sounds.py
 
 The integration test uses disposable roots and dummy SDL, never the running
 user machine or saved disks. It checks impact PCM, unchanged-contact quiet,
-muted capture, reset, disabled layers, event counts, and graceful power-off
-playback draining. WAV excerpts are retained under the printed temporary
-path for audition. Automated checks do not certify subjective sound quality.
+muted capture, real-core repeated/shifted/multiline typing, reset, disabled
+layers, event counts, and graceful power-off playback draining. WAV excerpts
+are retained under the printed temporary path for audition. Automated checks
+do not certify subjective sound quality.
