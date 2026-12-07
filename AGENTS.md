@@ -1,5 +1,31 @@
 # Project development guidelines
 
+## Scope
+
+Default to the smallest complete change that satisfies the request while
+preserving safety, correctness, and existing behavior outside its scope.
+Include necessary tests and documentation, but do not add adjacent features,
+speculative abstractions, unrelated cleanup, or extra configuration without
+agreement. Reuse existing patterns and coverage where practical. If the task
+requires substantially broader work than expected, explain why and confirm
+the expanded scope before proceeding. Report unrelated issues separately
+unless they block the requested change.
+
+## Execution efficiency
+
+- Keep work within the scope above. State the intended change briefly and
+  surface substantial research or architectural work before expanding it.
+- After roughly 8-10 tool calls or two failed build/debug iterations, pause
+  to summarize findings, the blocker, and the next step. This is a progress
+  checkpoint, not a hard limit or a reason to compromise correctness.
+- Batch independent inspections and related edits; prefer targeted reads and
+  filtered output. Follow the targeted-validation rules below and reuse
+  passing results rather than repeating unaffected checks.
+- Retain conclusions, not raw logs or exhaustive inventories, in handoffs.
+  At feature boundaries, prefer a fresh session with a short handoff: current
+  commit/task, live-machine safety constraints, and relevant unresolved issues.
+  Refer to repository documentation instead of repeating project history.
+
 ## Architecture
 
 - The host owns VICE, SDL, input timing, disks, and owned video frames.
