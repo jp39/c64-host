@@ -3,6 +3,35 @@
 These operations are read-only. The socket also supports
 [live keyboard, joystick, disk, and reset controls](live-controls.md).
 
+## Display-only commentary
+
+When started with `--commentary`, the same socket accepts an
+operator/extension-only `commentary` operation:
+
+```json
+{"version":1,"id":1,"op":"commentary","text":"I will try the other disk."}
+```
+
+It replaces a latest-value display mailbox with at most 400 UTF-8 bytes.
+Malformed UTF-8 and C0/C1 controls other than newline are rejected. An
+empty string clears the text. Other parameters are rejected. The existing
+1024-byte encoded request limit still applies. Success uses the standard
+response header without media, acknowledging acceptance, not rendering.
+No command ID or native-control receipt is involved.
+
+The worker copies text into owned bounded storage. The emulation thread
+takes it without waiting for a worker lock and draws it only in the SDL
+overlay. It never writes to C64 memory, frame history, captured pixels,
+or input state. Updates can supersede earlier unrendered values. Each
+accepted snapshot refreshes the six-second hold and three-second fade;
+clients must not send heartbeat snapshots or repeat unchanged deltas.
+
+Without the startup flag, requests return `CommentaryDisabled`. Missing
+text returns `MissingText`, excess text `CommentaryTooLong`, and invalid
+text `InvalidCommentary`. Older hosts reject the unknown operation;
+clients must report failure without automatic replay. This is not a
+model-facing generic RPC or a thinking transport.
+
 ## Enable and use
 
 Run the host from the repository root:

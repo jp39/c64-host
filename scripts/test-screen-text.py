@@ -38,7 +38,7 @@ def wait_text(process, controller, matches):
     return wait_for(process, probe)
 
 
-def run(charset):
+def run(charset, commentary=False):
     root = Path(__file__).resolve().parents[1]
     with tempfile.TemporaryDirectory(prefix="c64-text-") as temporary:
         directory = Path(temporary)
@@ -59,13 +59,15 @@ def run(charset):
             "--system-dir", str(directory / "system"),
             "--output", str(directory / "output"),
         ]
+        if commentary:
+            command.append("--commentary")
         if charset is not None:
             command.extend(["--text-charset", str(charset)])
         with (directory / "host.log").open("w+") as log:
             process = subprocess.Popen(command, cwd=root, env=environment,
                                        stdout=log, stderr=log)
             try:
-                exercise(process, socket)
+                exercise(process, socket, commentary)
             except Exception:
                 log.seek(0)
                 print(log.read())
@@ -75,7 +77,7 @@ def run(charset):
                 process.wait(timeout=10)
 
 
-def exercise(process, socket):
+def exercise(process, socket, commentary):
     wait_for(process, socket.exists)
     controller = Controller(socket)
     ready = wait_text(process, controller, lambda rows: "READY." in rows)
@@ -84,6 +86,39 @@ def exercise(process, socket):
     }
     assert all("~" not in row for row in ready["screen_text"]["rows"])
 
+    # Public captions are opt-in and never contaminate machine captures.
+    if commentary:
+        before, _, _ = request(socket, "observe", audio_ms=0)
+        caption = "Hello spectator: caf\u00e9"
+        reply, image, sound = request(socket, "commentary", text=caption)
+        assert reply["ok"] and image == b"" and sound == b""
+        time.sleep(0.1)
+        after, _, _ = request(socket, "observe", audio_ms=0)
+        assert after["image"]["width"] == before["image"]["width"]
+        assert after["image"]["height"] == before["image"]["height"]
+        unchanged = controller.screen_text()["screen_text"]["rows"]
+        assert unchanged == ready["screen_text"]["rows"]
+
+        for parameters, expected in [
+            ({"text": "x" * 401}, "CommentaryTooLong"),
+            ({"text": "\u001b"}, "InvalidCommentary"),
+            ({"text": "ok", "duration_ms": 1}, "InvalidFields"),
+            ({}, "MissingText"),
+        ]:
+            try:
+                request(socket, "commentary", **parameters)
+            except RemoteError as error:
+                assert str(error) == expected, str(error)
+            else:
+                raise AssertionError("Invalid commentary accepted")
+        request(socket, "commentary", text="")
+    else:
+        try:
+            request(socket, "commentary", text="Hello spectator")
+        except RemoteError as error:
+            assert str(error) == "CommentaryDisabled", str(error)
+        else:
+            raise AssertionError("Commentary must be opt-in")
     line = '10 PRINT "X,8,1:42?"'
     controller.type(line + "\nLIST\n")
     listing = wait_text(process, controller, lambda rows: rows.count(line) == 2)
@@ -167,7 +202,11 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("charset", type=Path, nargs="?",
                         help="Override the local C64 character ROM")
-    charset = parser.parse_args().charset
-    run(charset.resolve(strict=True) if charset is not None else None)
+    parser.add_argument("--commentary", action="store_true",
+                        help="Also exercise the optional Cairo overlay")
+    args = parser.parse_args()
+    charset = args.charset
+    run(charset.resolve(strict=True) if charset is not None else None,
+        commentary=args.commentary)
     print("Pixel text recognition passed: BASIC, Unicode symbols, "
           "both font banks, and partial grids")

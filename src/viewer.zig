@@ -2,6 +2,7 @@ const std = @import("std");
 const c = @import("c.zig").c;
 const dynamic = @import("dynamic.zig");
 const Frame = @import("frame.zig").Frame;
+const Overlay = @import("caption_overlay.zig").Overlay;
 
 // Import signatures from SDL headers, then resolve the installed runtime.
 // This avoids requiring a system-wide SDL development package or linker shim.
@@ -23,6 +24,9 @@ pub const Api = struct {
     SDL_RenderClear: @TypeOf(&c.SDL_RenderClear),
     SDL_RenderCopy: @TypeOf(&c.SDL_RenderCopy),
     SDL_RenderPresent: @TypeOf(&c.SDL_RenderPresent),
+    SDL_GetRendererOutputSize: @TypeOf(&c.SDL_GetRendererOutputSize),
+    SDL_SetTextureBlendMode: @TypeOf(&c.SDL_SetTextureBlendMode),
+    SDL_SetTextureAlphaMod: @TypeOf(&c.SDL_SetTextureAlphaMod),
     SDL_PollEvent: @TypeOf(&c.SDL_PollEvent),
     SDL_OpenAudioDevice: @TypeOf(&c.SDL_OpenAudioDevice),
     SDL_CloseAudioDevice: @TypeOf(&c.SDL_CloseAudioDevice),
@@ -48,6 +52,11 @@ pub const Viewer = struct {
     queue_resets: u64 = 0,
     peak: u16 = 0,
     muted: bool,
+    overlay: ?Overlay = null,
+    commentary: @import("commentary.zig").Caption = .{},
+    commentary_now: u64 = 0,
+    video_width: c_int = 0,
+    video_height: c_int = 0,
 
     pub fn init(muted: bool, borderless: bool) !Viewer {
         var self: Viewer = .{
@@ -241,6 +250,7 @@ pub const Viewer = struct {
             null,
             null,
         ) != 0) return self.failure();
+        if (self.overlay != null) try self.drawCommentary();
         self.api.SDL_RenderPresent(self.renderer);
     }
 
@@ -269,6 +279,8 @@ pub const Viewer = struct {
         else
             @as(f32, @floatFromInt(frame.width)) / height;
         const width: c_int = @intFromFloat(@round(height * ratio));
+        self.video_width = width;
+        self.video_height = @intCast(frame.height);
         const result = self.api.SDL_RenderSetLogicalSize(
             self.renderer,
             width,
@@ -288,7 +300,62 @@ pub const Viewer = struct {
         self.texture_format = frame.format;
     }
 
+    pub fn enableCommentary(self: *Viewer) !void {
+        self.overlay = try Overlay.init();
+    }
+
+    fn drawCommentary(self: *Viewer) !void {
+        var width: c_int = 0;
+        var height: c_int = 0;
+        if (self.api.SDL_GetRendererOutputSize(
+            self.renderer,
+            &width,
+            &height,
+        ) != 0) return self.failure();
+
+        // Match the letterboxed C64 picture, then draw at physical window
+        // resolution. Restoring logical size preserves the next core frame.
+        const scale = @min(
+            @as(f64, @floatFromInt(width)) /
+                @as(f64, @floatFromInt(self.video_width)),
+            @as(f64, @floatFromInt(height)) /
+                @as(f64, @floatFromInt(self.video_height)),
+        );
+        const w: c_int = @intFromFloat(@round(
+            @as(f64, @floatFromInt(self.video_width)) * scale,
+        ));
+        const h: c_int = @intFromFloat(@round(
+            @as(f64, @floatFromInt(self.video_height)) * scale,
+        ));
+        if (self.api.SDL_RenderSetLogicalSize(self.renderer, 0, 0) != 0) {
+            return self.failure();
+        }
+        defer _ = self.api.SDL_RenderSetLogicalSize(
+            self.renderer,
+            self.video_width,
+            self.video_height,
+        );
+        self.overlay.?.draw(
+            &self.api,
+            self.renderer,
+            &self.commentary,
+            self.commentary_now,
+            .{
+                .x = @divTrunc(width - w, 2),
+                .y = @divTrunc(height - h, 2),
+                .w = w,
+                .h = h,
+            },
+        ) catch |err| {
+            // Cosmetic failure must not stop the machine or its input expiry.
+            std.log.warn("Commentary disabled: {s}", .{@errorName(err)});
+            self.overlay.?.deinit(&self.api);
+            self.overlay = null;
+        };
+    }
+
     pub fn deinit(self: *Viewer) void {
+        if (self.overlay) |*overlay| overlay.deinit(&self.api);
         // Destroy dependents before unloading SDL and its function pointers.
         if (self.audio_device != 0) {
             self.api.SDL_CloseAudioDevice(self.audio_device);

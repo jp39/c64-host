@@ -20,6 +20,7 @@ const Audio = audio_module.Audio;
 const Clip = audio_module.Clip;
 const png = @import("png.zig");
 const text = @import("screen_text.zig");
+const commentary = @import("commentary.zig");
 const live = @import("live.zig");
 const disks = @import("disks.zig");
 const Command = @import("input.zig").Command;
@@ -99,6 +100,8 @@ pub const Server = struct {
     controller: ?*live.Controller = null,
     firmware: @import("firmware.zig").Firmware = .stock,
     text_charset: ?text.Charset = null,
+    commentary: commentary.Mailbox = .{},
+    commentary_enabled: std.atomic.Value(bool) = .init(false),
     history: ?*const History = null,
     epoch: u64 = 0,
     listener: posix.socket_t = -1,
@@ -386,6 +389,23 @@ pub const Server = struct {
             return self.fail(fd, request.id, err, &timer);
         };
         switch (request.op) {
+            .commentary => {
+                if (!self.commentary_enabled.load(.acquire)) {
+                    return self.fail(
+                        fd,
+                        request.id,
+                        error.CommentaryDisabled,
+                        &timer,
+                    );
+                }
+                const value = request.text orelse
+                    return self.fail(fd, request.id, error.MissingText, &timer);
+                const owned = commentary.Text.init(value) catch |err|
+                    return self.fail(fd, request.id, err, &timer);
+                self.commentary.submit(owned);
+                const response: Response = .{ .id = request.id, .ok = true };
+                return self.header(fd, response, &timer);
+            },
             .observe, .listen => {},
             .screen_text => return self.serveText(fd, request, &timer),
             else => return self.control(fd, request, &timer),

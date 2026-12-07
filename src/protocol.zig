@@ -4,6 +4,7 @@ pub const Op = enum {
     observe,
     listen,
     screen_text,
+    commentary,
     list_disks,
     status,
     power_off,
@@ -79,6 +80,7 @@ pub const Request = struct {
             .power_off => &.{"target_pid"},
             .command_status, .eject_disk, .reset => &.{"command_id"},
             .type => &.{ "command_id", "text" },
+            .commentary => &.{"text"},
             .keys => &.{
                 "command_id", "down", "up", "release_all", "duration_ms",
             },

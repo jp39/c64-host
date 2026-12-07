@@ -99,6 +99,7 @@ const Arguments = struct {
     seconds: ?f64 = null,
     mute: bool = false,
     borderless: bool = false,
+    commentary: bool = false,
     keyboard_sound: ?[]const u8 = @import("mechanical_sound.zig").keyboard_path,
     joystick_sound: bool = true,
     power_sound: bool = true,
@@ -119,6 +120,7 @@ fn parseArguments(args: []const [:0]u8) !?Arguments {
                     "[--system-dir DIR] [--save-dir DIR] " ++
                     "[--text-charset FILE] [--history-ms N] " ++
                     "[--firmware stock|jiffydos] [--mute] [--borderless] " ++
+                    "[--commentary] " ++
                     "[--keyboard-sound WAV | --no-keyboard-sound] " ++
                     "[--no-joystick-sound] [--no-power-sound]\n",
                 .{},
@@ -127,6 +129,10 @@ fn parseArguments(args: []const [:0]u8) !?Arguments {
         }
         if (std.mem.eql(u8, flag, "--borderless")) {
             result.borderless = true;
+            continue;
+        }
+        if (std.mem.eql(u8, flag, "--commentary")) {
+            result.commentary = true;
             continue;
         }
         if (std.mem.eql(u8, flag, "--mute")) {
@@ -376,6 +382,7 @@ fn run(allocator: std.mem.Allocator, requested: Arguments) !void {
     var capture: CaptureServer = .{
         .allocator = allocator,
         .text_charset = charset,
+        .commentary_enabled = .init(args.commentary),
         .firmware = args.firmware,
     };
     defer capture.deinit();
@@ -388,6 +395,7 @@ fn run(allocator: std.mem.Allocator, requested: Arguments) !void {
     var clock = try std.time.Timer.start();
     var viewer = try Viewer.init(args.mute, args.borderless);
     defer viewer.deinit();
+    if (args.commentary) try viewer.enableCommentary();
 
     var core = try Core.init(
         allocator,
@@ -501,8 +509,15 @@ fn run(allocator: std.mem.Allocator, requested: Arguments) !void {
         if (core.quit) break;
         try core.run();
         try viewer.configureAudio(core.av.timing.sample_rate);
+        if (capture.commentary.take()) |text| {
+            viewer.commentary.set(text, clock.read());
+        }
+        viewer.commentary_now = clock.read();
         if (core.frame.pixels.len > 0) {
             try viewer.present(core.frame, core.av.geometry.aspect_ratio);
+            if (args.commentary and viewer.overlay == null) {
+                capture.commentary_enabled.store(false, .release);
+            }
         }
 
         if (args.socket != null) {
@@ -607,6 +622,17 @@ fn run(allocator: std.mem.Allocator, requested: Arguments) !void {
             args.output,
         },
     );
+}
+
+test "commentary is an opt-in native startup switch" {
+    const defaults = (try parseArguments(&.{@constCast("c64-host")})).?;
+    try std.testing.expect(!defaults.commentary);
+
+    const options = (try parseArguments(&.{
+        @constCast("c64-host"),
+        @constCast("--commentary"),
+    })).?;
+    try std.testing.expect(options.commentary);
 }
 
 test "borderless is an opt-in native startup switch" {

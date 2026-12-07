@@ -145,6 +145,23 @@ components that also need review.
 >    misrepresented as being the original software.
 > 3. This notice may not be removed or altered from any source distribution.
 
+## Optional Cairo renderer and system fonts
+
+Source: https://www.cairographics.org/
+
+The opt-in `--commentary` renderer dynamically loads the installed
+`libcairo.so.2` runtime. Cairo's implementation is available under either
+LGPL-2.1 or MPL-1.1, with some files under more permissive terms. No Cairo
+implementation or font files are copied into this repository. The host
+contains declarations of the stable C ABI, not Cairo implementation code.
+If redistributing the runtime or its dependencies, preserve their notices
+and satisfy the selected license's distribution obligations. Dynamic
+loading does not remove those obligations.
+
+The renderer selects an installed sans-serif font through Cairo. Font
+licenses remain separate; no system font is bundled or relicensed under
+the project's MIT license.
+
 ## Historical machine documentation
 
 The optional bookshelf downloads Project 64 text transcriptions of the

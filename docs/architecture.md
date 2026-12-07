@@ -138,7 +138,8 @@ model inference, emulate faster to hide latency, or queue indefinite holds.
   adaptive audio resampling only if measurements justify it.
 - Explore persistent machine snapshots and operator-only recovery controls.
 - Harden filesystem access and process isolation for unattended operation.
-- Add stream capture and public commentary without exposing private reasoning.
+- Add stream capture; opt-in public reply commentary already renders as a
+  fading host overlay without exposing private reasoning.
 
 See [verification](results.md) for tested behavior and current limitations.
 
