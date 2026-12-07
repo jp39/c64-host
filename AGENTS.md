@@ -79,7 +79,8 @@ unless they block the requested change.
   uncertain commands; never silently retry inference or native mutations.
 - Character instructions live in UTF-8 prompt files, not the agent loop.
   A custom prompt replaces the default; private SYSTEM_APPEND.md adds to
-  either story. Tool permissions stay enforced in code.
+  either story. Bundled modem guidance loads only with --modem. Tool
+  permissions stay enforced in code.
 - Manuals are a curated, read-only bookshelf with fixed IDs and bounded
   excerpts. No model URL/path/download tools. Historical book files remain
   ignored reference assets, not MIT-licensed or packaged project content.
