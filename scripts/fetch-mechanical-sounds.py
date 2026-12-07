@@ -14,9 +14,10 @@ import wave
 
 RATE = 44100
 FRAMES = 2048
-# These are measured transient pairs, not annotations of individual C64
-# keys. Joystick/power are representative real switches, not recordings
-# of a specific Commodore joystick or the C64's own power rocker.
+# Operator audition identified Space (pair 0) and approved ordinary pairs
+# 1–2. Pair 3 remains an existing ordinary-key take, not a specific key ID.
+# Preserve ordering: playback reserves pair 0 for Space. Joystick/power
+# are representative switches, not specific Commodore hardware recordings.
 SOURCES = {
     "keyboard": {
         "page": "https://freesound.org/people/ooguz/sounds/517432/",
@@ -26,8 +27,11 @@ SOURCES = {
         "credit": '"Commodore 64 keyboard sound" by '
                   '\u00d6zcan O\u011fuz (ooguz)',
         "license": "https://creativecommons.org/licenses/by/4.0/",
-        "down": (25.9191, 40.5478, 44.8760, 45.7061),
-        "up": (26.0129, 40.6376, 44.9538, 45.7800),
+        "down": (25.9191, 7.6306349206, 8.1282312925, 45.7061),
+        "up": (26.0129, 7.7037414966, 8.2226530612, 45.7800),
+        # Preserve the auditioned leading attacks, not just 4 ms pre-peak.
+        "down_starts": (25.9151, 7.612, 8.115, 45.7021),
+        "up_starts": (26.0089, 7.687, 8.217, 45.7760),
         "levels": (0.18, 0.065),
     },
     "joystick": {
@@ -55,6 +59,31 @@ SOURCES = {
 }
 
 
+def sample_bank(samples, source):
+    """Normalize before PCM16 conversion; preserve bounded edit fades."""
+    bank = array.array("h")
+    groups = zip(("down", "up"), source["levels"])
+    for group, level in groups:
+        times = source.get(group + "_starts")
+        if times is None:
+            times = [time - 0.004 for time in source[group]]
+        for time in times:
+            start = round(time * RATE)
+            take = samples[start:start + FRAMES]
+            if len(take) != FRAMES:
+                raise ValueError("Truncated recording")
+            peak = max(abs(value) for value in take)
+            if peak == 0:
+                raise ValueError("Silent transient")
+            gain = level * 32767 / peak
+            for i, value in enumerate(take):
+                envelope = min(1, i / 22, (FRAMES - 1 - i) / 220)
+                bank.append(round(value * gain * envelope))
+    if sys.byteorder != "little":
+        bank.byteswap()
+    return bank.tobytes()
+
+
 def provision(directory, kind, source):
     destination = directory / f"{kind}.wav"
     credit = directory / f"{kind}-attribution.txt"
@@ -75,29 +104,18 @@ def provision(directory, kind, source):
                 hashlib.sha256(data).hexdigest() != source["sha256"]):
             raise ValueError(f"Recording checksum mismatch: {kind}")
         input_path.write_bytes(data)
+        # Keyboard filtering can overshoot full scale. Keep float headroom
+        # until after normalization; contact banks keep their PCM16 path.
+        floating = kind == "keyboard"
         decoded = subprocess.check_output([
             "ffmpeg", "-v", "error", "-i", str(input_path), "-ac", "1",
             "-ar", str(RATE), "-af", "highpass=f=100,lowpass=f=9000",
-            "-f", "s16le", "-",
+            "-f", "f32le" if floating else "s16le", "-",
         ])
-        samples = array.array("h", decoded)
+        samples = array.array("f" if floating else "h", decoded)
         if sys.byteorder != "little":
             samples.byteswap()
-        bank = array.array("h")
-        groups = zip((source["down"], source["up"]), source["levels"])
-        for times, level in groups:
-            for time in times:
-                start = round((time - 0.004) * RATE)
-                take = samples[start:start + FRAMES]
-                if len(take) != FRAMES:
-                    raise ValueError(f"Truncated recording: {kind}")
-                gain = level * 32767 / max(1, max(abs(x) for x in take))
-                # Remove edit clicks but keep the recorded resonance/noise.
-                for i, value in enumerate(take):
-                    envelope = min(1, i / 22, (FRAMES - 1 - i) / 220)
-                    bank.append(round(value * gain * envelope))
-        if sys.byteorder != "little":
-            bank.byteswap()
+        bank = sample_bank(samples, source)
         directory.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(dir=directory) as staging:
             built = Path(staging) / "sound.wav"
@@ -105,7 +123,7 @@ def provision(directory, kind, source):
                 out.setnchannels(1)
                 out.setsampwidth(2)
                 out.setframerate(RATE)
-                out.writeframes(bank.tobytes())
+                out.writeframes(bank)
             destination.hardlink_to(built)
 
     attribution = (

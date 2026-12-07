@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Targeted real-core checks using isolated hosts and captured room audio."""
 
+import argparse
 import array
 from contextlib import contextmanager
 import io
@@ -18,7 +19,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 @contextmanager
-def host(output, kind):
+def host(output, kind, keyboard=None):
     directory = output / kind
     directory.mkdir()
     socket = directory / "host.sock"
@@ -30,6 +31,8 @@ def host(output, kind):
         "--save-dir", str(directory / "saves"),
         "--output", str(directory / "host"), "--seconds", "20",
     ]
+    if kind == "keyboard" and keyboard is not None:
+        command.extend(["--keyboard-sound", str(keyboard.resolve(strict=True))])
     for layer in ("keyboard", "joystick", "power"):
         if layer != kind:
             command.append(f"--no-{layer}-sound")
@@ -74,13 +77,13 @@ def events(output, kind):
     return json.loads(path.read_text())["mechanical_sound_events"]
 
 
-def main():
+def main(keyboard=None):
     output = Path(tempfile.mkdtemp(prefix="ready-mechanical-sounds-"))
     for kind in ("keyboard", "joystick", "power"):
         assert (ROOT / f"assets/sounds/{kind}.wav").is_file(), (
             "Run python3 scripts/fetch-mechanical-sounds.py first")
 
-    with host(output, "keyboard") as c:
+    with host(output, "keyboard", keyboard) as c:
         c.keys(down=["a"], duration_ms=1500)
         time.sleep(0.10)
         assert audio(c, output, "key-down", 160) > 1000
@@ -142,4 +145,7 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("keyboard", nargs="?", type=Path,
+                        help="Test a keyboard bank in a disposable host")
+    main(parser.parse_args().keyboard)

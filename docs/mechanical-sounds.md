@@ -18,6 +18,20 @@ Each bank has attribution and provenance sidecars. The script skips complete
 existing installations and refuses partial installations or overwrites.
 The recordings are not committed or covered by the project's MIT license.
 
+New keyboard banks include the two audition-approved ordinary-key pairs
+near 7.63/7.70 and 8.13/8.22 seconds. Existing banks still load unchanged;
+rerunning provisioning does not replace them. To audition a refreshed bank
+without replacing installed files, build into a fresh directory:
+
+```bash
+bank_dir=$(mktemp -d)
+python3 scripts/fetch-mechanical-sounds.py "$bank_dir"
+python3 scripts/test-mechanical-sounds.py "$bank_dir/keyboard.wav"
+```
+
+This provisions the same three licensed sources, not new recordings. The
+last command starts only disposable hosts and retains their audition WAVs.
+
 Start a new host normally to hear them. Provisioning or rebuilding does not
 alter a running host: save first and choose when to power-cycle it. Missing
 default banks produce one startup warning and leave those layers silent.
@@ -27,9 +41,11 @@ There are no downloads or decoders in the native host.
 ## Behavior
 
 - Keyboard: press and release impacts follow actual changed keys, including
-  modifiers. Four press and four return takes avoid identical repeated
-  samples. Small pitch/level variations, subtle keyboard-position panning,
-  and lower/heavier treatment of spacebar and Return reduce repetition.
+  modifiers. Space uses its own recorded press/release pair, identified
+  by operator audition near 26 seconds in the source. Other keys select
+  among the remaining three pairs without consecutive identical takes.
+  Small pitch/level variations, subtle keyboard-position panning, and
+  lower/heavier treatment of spacebar and Return reduce repetition.
 - Joystick: each changed directional contact or fire button makes an impact
   on engagement and release. A diagonal can engage two switches; reversing
   direction releases one and engages another. Both joystick ports work.
@@ -85,9 +101,15 @@ No model tool can select files or reconfigure sounds.
   represents a physical rocker; it is not the C64's own switch recording.
 
 Edits isolate, high/low-pass filter, level-adjust, fade, and assemble impacts.
-Playback varies pitch and gain. Large-key treatment is an acoustic variation,
-not a claim that the source identifies each individual key. Creators do not
-endorse the project. Preserve the credits, source and license links, and
+Playback varies pitch and gain. The spacebar identification is based on
+operator audition, not the creator's annotations: press at 25.9191 seconds,
+release at 26.0129 seconds. Ordinary-key pairs 1 and 2 were also approved by
+operator audition; their precise press/release pairing is inferred, not
+creator-annotated. Pair 3 retains the previous 45.7061/45.7800-second take.
+The hard Return near 8.63 seconds is not included. Other individual keys
+are not identified; large-key pitch/level treatment remains an acoustic
+approximation. Creators do not endorse the project. Preserve the credits,
+source and license links, and
 modification notice with redistributed banks. Credit the CC BY recordings in
 published captures and stream descriptions when their sounds are included.
 See also [third-party notices](../THIRD_PARTY_NOTICES.md).
@@ -103,7 +125,17 @@ See also [third-party notices](../THIRD_PARTY_NOTICES.md).
 `src/mechanical_sound.zig` loads bounded regular, nonsymlink WAV banks on
 startup. Each must be a canonical 44-byte WAV header followed by eight takes
 of 2048 mono signed PCM16 frames at 44100 Hz: four activation takes, then four
-release takes. Runtime resampling is linear and allocation-free.
+release takes. For keyboard banks, the first activation/release pair
+(indices 0 and 4) is reserved for Space; pairs 1–3 serve all other keys.
+This layout also applies to operator-supplied keyboard banks. Joystick and
+power banks still select among all four pairs. Runtime resampling is linear
+and allocation-free.
+
+Keyboard provisioning filters in float and normalizes before PCM16 export
+so filter overshoot cannot clip the new takes. Explicit start offsets keep
+the auditioned leading attacks: 7.612/7.687 and 8.115/8.217 seconds. Each
+half remains a separate sample; source dwell is not a playback schedule.
+Joystick and power provisioning retain their PCM16 extraction path.
 
 All transitions and mixing remain on the emulation thread. Each layer has
 32 fixed overlapping voices, replacing the oldest tail if exhausted. The
@@ -116,6 +148,7 @@ samples exactly. Sample-rate changes/reset clear active tails, not counters.
 Targeted checks, with provisioned core/SDL assets:
 
 ```bash
+python3 scripts/test-fetch-mechanical-sounds.py
 ./scripts/zig test src/mechanical_sound.zig
 ./scripts/zig build -Doptimize=ReleaseSafe
 python3 scripts/test-mechanical-sounds.py

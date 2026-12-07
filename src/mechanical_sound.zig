@@ -94,12 +94,14 @@ pub const Player = struct {
     ) void {
         if (self.samples.len == 0) return;
         for (previous, desired, 0..) |was, now, key| {
-            if (was != now) self.strike(key, now);
+            if (was != now) self.strike(key, now, true);
         }
     }
 
     pub fn contact(self: *Player, down: bool, large: bool) void {
-        if (self.samples.len != 0) self.strike(if (large) 13 else 0, down);
+        if (self.samples.len != 0) {
+            self.strike(if (large) 13 else 0, down, false);
+        }
     }
 
     fn next(self: *Player) u32 {
@@ -111,12 +113,19 @@ pub const Player = struct {
         return value;
     }
 
-    fn strike(self: *Player, key: usize, down: bool) void {
+    fn strike(self: *Player, key: usize, down: bool, keyboard: bool) void {
         const bank: usize = if (down) 0 else 1;
-        // Never repeat the preceding take. Bounded voices overlap chords
-        // naturally; a burst beyond the budget replaces the oldest tail.
-        const take = (self.last[bank] + 1 + self.next() % 3) % 4;
-        self.last[bank] = take;
+        // The first keyboard pair is the operator-identified spacebar at
+        // 25.9191/26.0129 seconds. Other keys alternate among pairs 1–3;
+        // Space must not disturb their no-consecutive-repeat history.
+        // Contact banks retain their original four-take selection.
+        const take = if (keyboard)
+            if (key == 32) 0 else (self.last[bank] + self.next() % 2) % 3 + 1
+        else
+            (self.last[bank] + 1 + self.next() % 3) % 4;
+        if (!keyboard or key != 32) self.last[bank] = take;
+        // Bounded voices overlap chords naturally; a burst beyond the
+        // budget replaces the oldest tail.
         var slot: usize = 0;
         for (self.voices, 0..) |voice, i| {
             if (!voice.active) {
@@ -248,4 +257,68 @@ test "key edges, overlapping tails, held silence, mixing, and clearing" {
         if (voice.active) active_count += 1;
     }
     try std.testing.expectEqual(@as(usize, 32), active_count);
+}
+
+test "Space owns the first keyboard pair without changing contact banks" {
+    var bank: [sample_count]i16 = undefined;
+    for (0..takes) |take| {
+        const value = @as(i16, @intCast(take + 1)) * 1000;
+        @memset(bank[take * take_frames ..][0..take_frames], value);
+    }
+    var sound: Player = .{ .samples = &bank };
+    const neutral: [512]bool = @splat(false);
+    var last: [2]usize = .{ 3, 3 };
+
+    for (0..16) |_| {
+        for ([_]usize{ 'a', 32, 'b', 32, 13 }) |key| {
+            var keys = neutral;
+            keys[key] = true;
+            for (0..2) |edge| {
+                sound.clear();
+                if (edge == 0) {
+                    sound.transition(neutral, keys);
+                } else sound.transition(keys, neutral);
+                const take = sound.voices[0].take;
+                if (key == 32) {
+                    try std.testing.expectEqual(edge * 4, take);
+                } else {
+                    const choice = take - edge * 4;
+                    try std.testing.expect(choice >= 1 and choice <= 3);
+                    try std.testing.expect(choice != last[edge]);
+                    last[edge] = choice;
+                }
+
+                // Selected samples enter the next PCM, including releases.
+                var pcm: [2]i16 = .{ 0, 0 };
+                const sample: f32 = @floatFromInt((take + 1) * 1000);
+                const voice = sound.voices[0];
+                sound.mix(&pcm, sample_rate);
+                try std.testing.expectEqual(
+                    mixed(0, sample * voice.gain * (1 - voice.pan)),
+                    pcm[0],
+                );
+                const serial = sound.serial;
+                sound.transition(keys, keys);
+                try std.testing.expectEqual(serial, sound.serial);
+            }
+        }
+    }
+
+    // Joystick/power contacts keep the original PRNG draws and all takes.
+    var contact: Player = .{ .samples = &bank };
+    var reference: Player = .{};
+    var previous: [2]usize = .{ 3, 3 };
+    for (0..32) |i| {
+        const edge = i % 2;
+        const expected = (previous[edge] + 1 + reference.next() % 3) % 4;
+        previous[edge] = expected;
+        _ = reference.next(); // The existing gain/pitch draw.
+        contact.clear();
+        contact.contact(edge == 0, i % 3 == 0);
+        try std.testing.expectEqual(
+            expected + edge * 4,
+            contact.voices[0].take,
+        );
+        try std.testing.expectEqual(reference.random, contact.random);
+    }
 }
