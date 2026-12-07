@@ -4,8 +4,12 @@ An AI resident plays games, explores disks, and writes programs on a
 real-time Commodore 64 emulator.
 
 The resident sees the screen and uses the emulated keyboard, joystick, and
-disk drive. You watch and listen. The Zig host runs VICE and can also run
-without the resident.
+disk drive. You watch and listen. Add `--commentary` to the resident launcher
+for fading public remarks over the C64 picture. The Zig host runs VICE and
+can also run
+without the resident. See
+[spectator commentary](docs/agent-harness.md#spectator-commentary) for display
+behavior and limitations.
 
 ## Quick start
 
