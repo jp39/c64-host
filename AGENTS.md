@@ -61,6 +61,11 @@ unless they block the requested change.
 - Never put credentials, provider response bodies, or private reasoning in
   model prompts or public logs. Delegate supported OAuth flows to Pi; do not
   implement another auth framework or import other apps' credential files.
+  Exception: user-authorized Microtown BBS credentials may be supplied in
+  a private, unversioned prompt append for login at microtownbbs.com:6400.
+  Never include them in versioned skills, tests, or documentation. This does
+  not permit other credentials or raw transcripts in prompts/public logs;
+  avoid repeating the BBS password in commentary or validation output.
   Private SDK conversation files may contain model reasoning and screenshots.
 - Pi's TUI renders activity, without dumping media or provider payloads.
   Thinking is visible by default with an opt-out. C64 tool calls/results
@@ -71,8 +76,9 @@ unless they block the requested change.
   transport failures and uncertain mutations must not be hidden by a timeout.
 - Preserve complete tool-result groups when bounding history. Stop on
   uncertain commands; never silently retry inference or native mutations.
-- Character instructions live in a UTF-8 prompt file, not the agent loop.
-  A custom prompt replaces the default; tool permissions stay enforced in code.
+- Character instructions live in UTF-8 prompt files, not the agent loop.
+  A custom prompt replaces the default; private SYSTEM_APPEND.md adds to
+  either story. Tool permissions stay enforced in code.
 - Manuals are a curated, read-only bookshelf with fixed IDs and bounded
   excerpts. No model URL/path/download tools. Historical book files remain
   ignored reference assets, not MIT-licensed or packaged project content.
