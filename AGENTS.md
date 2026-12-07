@@ -61,8 +61,9 @@ unless they block the requested change.
 - Never put credentials, provider response bodies, or private reasoning in
   model prompts or public logs. Delegate supported OAuth flows to Pi; do not
   implement another auth framework or import other apps' credential files.
-  Exception: user-authorized Microtown BBS credentials may be supplied in
-  a private, unversioned prompt append for login at microtownbbs.com:6400.
+  Exception: user-authorized Microtown and Foxtrot BBS credentials may be
+  supplied in a private, unversioned prompt append for their respective
+  microtownbbs.com:6400 and foxtrotbbs.hopto.org:6400 logins.
   Never include them in versioned skills, tests, or documentation. This does
   not permit other credentials or raw transcripts in prompts/public logs;
   avoid repeating the BBS password in commentary or validation output.
