@@ -21,6 +21,21 @@ core locally. Run these commands from the repository root:
 This opens BASIC. Close the window to stop it. To see the C64 do something
 without the resident, try `./zig-out/bin/c64-host --script examples/demo.json`.
 
+## Mechanical sounds
+
+For recorded keyboard impacts, joystick clicks, and a power-switch rocker,
+install standalone `ffmpeg` and run:
+
+```bash
+python3 scripts/fetch-mechanical-sounds.py
+```
+
+Sounds follow actual press/release transitions; holding a control stays
+quiet. The next newly started host uses the installed sounds. This does not
+alter a running C64. Disable individual layers with `--no-keyboard-sound`,
+`--no-joystick-sound`, or `--no-power-sound`; `--mute` silences all speakers.
+See [sound behavior, credits, and captures](docs/mechanical-sounds.md).
+
 ## Download manuals
 
 Optional reference books for the resident. Download both guides with:
@@ -101,6 +116,7 @@ operator overrides, and recovery records.
 
 - [Resident setup, other providers, and limits](docs/agent-harness.md)
 - [Screen, text, and sound capture](docs/capture-protocol.md)
+- [Mechanical sound setup and credits](docs/mechanical-sounds.md)
 - [Live controls and disk handling](docs/live-controls.md)
 - [Architecture](docs/architecture.md) and [test results](docs/results.md)
 - [Development checks](AGENTS.md)

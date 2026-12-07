@@ -4,7 +4,7 @@
 
 The root MIT license covers project-owned host code, scripts, examples, and
 documentation. It does not relicense dependencies, downloaded toolchains,
-emulator cores, machine ROMs, disk images, or games.
+emulator cores, machine ROMs, disk images, games, or sound recordings.
 
 The permissive libretro API header and SDL licenses are compatible with
 licensing our own code under MIT. MIT is also GPL-compatible: our code can
@@ -65,6 +65,29 @@ code or packaged project documentation. No publisher font
 is bundled. See [the bookshelf reference](docs/turbo-macro-pro.md) for
 sources, key-symbol conversion, and native-version caveats. Review
 applicable rights before redistribution or broadcast.
+
+## Optional mechanical sound recordings
+
+`scripts/fetch-mechanical-sounds.py` provisions separately licensed recordings
+under ignored `assets/sounds/`, with attribution and provenance sidecars:
+
+- "Commodore 64 keyboard sound" by ooguz (Ozcan Oguz), CC BY 4.0:
+  https://freesound.org/people/ooguz/sounds/517432/
+- "Button click microswitch" by michaelkoehler, CC BY 4.0:
+  https://freesound.org/people/michaelkoehler/sounds/219015/
+- "Light Switch (on / off)" by Breviceps, CC0 1.0:
+  https://freesound.org/people/Breviceps/sounds/457037/
+
+License links: https://creativecommons.org/licenses/by/4.0/ and
+https://creativecommons.org/publicdomain/zero/1.0/.
+
+The banks isolate, filter, trim, fade, and level-adjust public-preview
+transients. Playback varies pitch/gain and mixes them with C64 audio. No
+creator endorsement is implied. Preserve attribution, source/license links,
+and the modification notice when redistributing banks. Include appropriate
+CC BY credits in published captures or stream descriptions. These are not
+MIT assets; no recordings are committed or bundled with project sources.
+See [mechanical sounds](docs/mechanical-sounds.md) for recording limitations.
 
 ## libretro API header
 

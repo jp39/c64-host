@@ -38,7 +38,7 @@ const Driver = struct {
     }
 
     pub fn setPad(self: *Driver, pad: usize, state: u16) void {
-        self.core.pads[pad] = state;
+        self.core.setPad(pad, state);
     }
 
     pub fn insertDisk(
@@ -98,6 +98,9 @@ const Arguments = struct {
     save_dir: []const u8 = "",
     seconds: ?f64 = null,
     mute: bool = false,
+    keyboard_sound: ?[]const u8 = @import("mechanical_sound.zig").keyboard_path,
+    joystick_sound: bool = true,
+    power_sound: bool = true,
     history_ms: u32 = @import("history.zig").default_ms,
     firmware: @import("firmware.zig").Firmware = .stock,
 };
@@ -114,13 +117,29 @@ fn parseArguments(args: []const [:0]u8) !?Arguments {
                     "[--disks DIR] [--storage-disks DIR] " ++
                     "[--system-dir DIR] [--save-dir DIR] " ++
                     "[--text-charset FILE] [--history-ms N] " ++
-                    "[--firmware stock|jiffydos] [--mute]\n",
+                    "[--firmware stock|jiffydos] [--mute] " ++
+                    "[--keyboard-sound WAV | --no-keyboard-sound] " ++
+                    "[--no-joystick-sound] [--no-power-sound]\n",
                 .{},
             );
             return null;
         }
         if (std.mem.eql(u8, flag, "--mute")) {
             result.mute = true;
+            continue;
+        }
+
+        if (std.mem.eql(u8, flag, "--no-keyboard-sound")) {
+            result.keyboard_sound = null;
+            continue;
+        }
+
+        if (std.mem.eql(u8, flag, "--no-joystick-sound")) {
+            result.joystick_sound = false;
+            continue;
+        }
+        if (std.mem.eql(u8, flag, "--no-power-sound")) {
+            result.power_sound = false;
             continue;
         }
 
@@ -159,6 +178,8 @@ fn parseArguments(args: []const [:0]u8) !?Arguments {
             result.save_dir = value;
         } else if (std.mem.eql(u8, flag, "--output")) {
             result.output = value;
+        } else if (std.mem.eql(u8, flag, "--keyboard-sound")) {
+            result.keyboard_sound = value;
         } else if (std.mem.eql(u8, flag, "--seconds")) {
             const duration = try std.fmt.parseFloat(f64, value);
             if (duration <= 0) return error.InvalidTime;
@@ -242,6 +263,42 @@ fn loadTextCharset(
         }
         return null;
     };
+}
+
+fn loadMechanicalSounds(core: *Core, args: Arguments) !void {
+    const sound = @import("mechanical_sound.zig");
+    const banks = [_]struct {
+        player: *sound.Player,
+        path: ?[]const u8,
+        default: []const u8,
+    }{
+        .{
+            .player = &core.keysound,
+            .path = args.keyboard_sound,
+            .default = sound.keyboard_path,
+        },
+        .{
+            .player = &core.joysound,
+            .path = if (args.joystick_sound) sound.joystick_path else null,
+            .default = sound.joystick_path,
+        },
+        .{
+            .player = &core.powersound,
+            .path = if (args.power_sound) sound.power_path else null,
+            .default = sound.power_path,
+        },
+    };
+    var missing = false;
+    for (banks) |bank| {
+        const path = bank.path orelse continue;
+        bank.player.load(core.allocator, path) catch |err| {
+            if (err != error.FileNotFound or
+                !std.mem.eql(u8, path, bank.default)) return err;
+            missing = true;
+        };
+    }
+    if (missing) std.log.warn("Mechanical sounds missing; run " ++
+        "python3 scripts/fetch-mechanical-sounds.py", .{});
 }
 
 fn run(allocator: std.mem.Allocator, requested: Arguments) !void {
@@ -337,6 +394,7 @@ fn run(allocator: std.mem.Allocator, requested: Arguments) !void {
         &clock,
     );
     defer core.deinit();
+    try loadMechanicalSounds(&core, args);
     core.firmware = args.firmware;
     core.history.milliseconds = args.history_ms;
     // Startup can emit pixels before the core reports its frame rate.
@@ -373,6 +431,7 @@ fn run(allocator: std.mem.Allocator, requested: Arguments) !void {
     capture.history = &core.history;
     try core.audio.configure(allocator, core.av.timing.sample_rate);
     try viewer.configureAudio(core.av.timing.sample_rate);
+    core.powerOnSound();
     std.log.info("Timing: {d:.6} fps, {d:.0} Hz", .{
         core.av.timing.fps,
         core.av.timing.sample_rate,
@@ -471,6 +530,7 @@ fn run(allocator: std.mem.Allocator, requested: Arguments) !void {
 
     // Only shutdown waits for file output. The live loop never joins a job.
     core.stop();
+    if (core.failed) |err| return err;
     writer.finish();
     if (writer.failed) return error.ObservationWriteFailed;
 
@@ -489,6 +549,11 @@ fn run(allocator: std.mem.Allocator, requested: Arguments) !void {
         .audio_underrun_episodes = viewer.underruns,
         .audio_queue_resets = viewer.queue_resets,
         .audio_muted = args.mute,
+        .mechanical_sound_events = .{
+            .keyboard = core.keysound.serial,
+            .joystick = core.joysound.serial,
+            .power = core.powersound.serial,
+        },
         .late_frames = late_frames,
         .frame_interval_ms = .{
             .median = percentile(intervals.items, 0.5),
@@ -544,6 +609,7 @@ test {
     _ = @import("script.zig");
     _ = @import("observations.zig");
     _ = @import("audio.zig");
+    _ = @import("mechanical_sound.zig");
     _ = @import("png.zig");
     _ = @import("capture.zig");
     _ = @import("input.zig");

@@ -3,6 +3,7 @@ const c = @import("c.zig").c;
 const dynamic = @import("dynamic.zig");
 const Frame = @import("frame.zig").Frame;
 const Audio = @import("audio.zig").Audio;
+const Player = @import("mechanical_sound.zig").Player;
 const Viewer = @import("viewer.zig").Viewer;
 
 const SetPort = @TypeOf(&c.retro_set_controller_port_device);
@@ -49,6 +50,10 @@ pub const Core = struct {
     frame: Frame = .{},
     history: @import("history.zig").History = .{},
     audio: Audio = .{},
+    keysound: Player = .{},
+    joysound: Player = .{},
+    powersound: Player = .{},
+    sound_powered: bool = false,
     pixel_format: c_uint = 0,
     av: c.retro_system_av_info = std.mem.zeroes(c.retro_system_av_info),
     keyboard: Keyboard = std.mem.zeroes(Keyboard),
@@ -166,6 +171,9 @@ pub const Core = struct {
 
     fn clearMedia(self: *Core) void {
         self.viewer.clearAudio();
+        self.keysound.clear();
+        self.joysound.clear();
+        self.powersound.clear();
         self.frame = .{};
         self.history.clear();
         self.audio.next = 0;
@@ -199,7 +207,48 @@ pub const Core = struct {
                 callback(true, @intCast(key), 0, 0);
             }
         }
+        self.keysound.transition(self.keys, desired);
         self.keys = desired;
+    }
+
+    pub fn setPad(self: *Core, pad: usize, desired: u16) void {
+        const changed = self.pads[pad] ^ desired;
+        for (0..16) |bit| {
+            const mask = @as(u16, 1) << @intCast(bit);
+            if (changed & mask != 0) {
+                self.joysound.contact(desired & mask != 0, bit == 0);
+            }
+        }
+        self.pads[pad] = desired;
+    }
+
+    pub fn powerOnSound(self: *Core) void {
+        self.sound_powered = true;
+        self.powersound.contact(true, false);
+    }
+
+    fn powerOffSound(self: *Core) !void {
+        if (!self.sound_powered) return;
+        self.sound_powered = false;
+        if (self.powersound.samples.len == 0) return;
+        self.powersound.clear();
+        self.powersound.contact(false, false);
+        self.viewer.clearAudio();
+        const rate = self.audio.sample_rate;
+        if (rate == 0 or self.viewer.muted) return;
+        // Emulation and capture service have stopped. Play only the rocker
+        // tail locally, not fictional future core samples in the audio ring.
+        var pcm: [2048]i16 = undefined;
+        var remaining = rate * 120 / 1000;
+        while (remaining > 0) {
+            const count: usize = @min(remaining, pcm.len / 2);
+            const chunk = pcm[0 .. count * 2];
+            @memset(chunk, 0);
+            self.powersound.mix(chunk, rate);
+            try self.viewer.audio(chunk.ptr, count);
+            remaining -= @intCast(count);
+        }
+        try self.viewer.drainAudio();
     }
 
     pub fn ejectDisk(self: *Core) !void {
@@ -255,6 +304,7 @@ pub const Core = struct {
             self.pads = .{ 0, 0 };
             self.api.retro_unload_game();
             self.loaded = false;
+            self.powerOffSound() catch |err| self.fail(err);
         }
         if (self.initialized) {
             self.api.retro_deinit();
@@ -267,6 +317,9 @@ pub const Core = struct {
         self.stop();
         self.history.deinit(self.allocator);
         self.audio.deinit(self.allocator);
+        self.keysound.deinit(self.allocator);
+        self.joysound.deinit(self.allocator);
+        self.powersound.deinit(self.allocator);
         self.options.deinit();
         self.unknown.deinit();
         self.api.library.close();
@@ -476,20 +529,43 @@ fn audioBatchCallback(data: [*c]const i16, frames: usize) callconv(.c) usize {
         self.audio_frames += frames;
         return frames;
     }
-    // Capture generated PCM even when playback is muted. The ring is
-    // configured after startup, when the core has reported its sample rate.
-    if (frames > 0 and self.audio.sample_rate != 0) {
+    if (frames > 65536) {
+        self.fail(error.InvalidAudioBatch);
+        return 0;
+    }
+    // Capture the same room mix sent to SDL, even when playback is muted.
+    // Never edit the core-owned buffer or allocate for acoustic voices.
+    if (self.audio.sample_rate != 0) {
         const rate = self.av.timing.sample_rate;
         self.audio.configure(self.allocator, rate) catch |err| {
             self.fail(err);
             return 0;
         };
-        self.audio.append(data[0 .. frames * 2], self.clock.read());
     }
-    self.viewer.audio(data, frames) catch |err| {
-        self.fail(err);
-        return 0;
-    };
+    const end_ns = self.clock.read();
+    var mixed: [2048]i16 = undefined;
+    var offset: usize = 0;
+    while (offset < frames) {
+        const count: usize = @min(frames - offset, mixed.len / 2);
+        const pcm = mixed[0 .. count * 2];
+        @memcpy(pcm, data[offset * 2 ..][0..pcm.len]);
+        const rate = self.audio.sample_rate;
+        self.keysound.mix(pcm, rate);
+        self.joysound.mix(pcm, rate);
+        self.powersound.mix(pcm, rate);
+        if (rate != 0) {
+            // Split batches retain sample-duration timestamps: the final
+            // chunk ends at the original batch end, not a new clock read.
+            const trailing = (frames - offset - count) * std.time.ns_per_s /
+                rate;
+            self.audio.append(pcm, end_ns -| trailing);
+        }
+        self.viewer.audio(pcm.ptr, count) catch |err| {
+            self.fail(err);
+            return 0;
+        };
+        offset += count;
+    }
     self.audio_frames += frames;
     return frames;
 }

@@ -164,6 +164,19 @@ pub const Viewer = struct {
         }
     }
 
+    /// Only graceful shutdown waits briefly for its physical switch tail.
+    /// No core runs, socket I/O, or worker lock is involved in this drain.
+    pub fn drainAudio(self: *Viewer) !void {
+        if (self.muted or self.audio_device == 0) return;
+        var timer = try std.time.Timer.start();
+        while (self.api.SDL_GetQueuedAudioSize(self.audio_device) > 0) {
+            if (timer.read() >= 250 * std.time.ns_per_ms) {
+                return error.AudioDrainTimeout;
+            }
+            std.Thread.sleep(2 * std.time.ns_per_ms);
+        }
+    }
+
     pub fn clearVideo(self: *Viewer) !void {
         _ = self.api.SDL_SetRenderDrawColor(self.renderer, 0, 0, 0, 255);
         if (self.api.SDL_RenderClear(self.renderer) != 0) {
