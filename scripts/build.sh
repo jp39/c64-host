@@ -9,6 +9,9 @@ printf '\n==> Setting up pinned tools and headers\n'
 printf '\n==> Building the VICE core\n'
 ./scripts/build-core.sh
 
+printf '\n==> Building tcpser\n'
+./scripts/build-tcpser.sh
+
 printf '\n==> Building the C64 host\n'
 ./scripts/zig build -Doptimize=ReleaseSafe
 

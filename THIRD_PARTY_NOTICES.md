@@ -35,6 +35,14 @@ source obligations when distributing binaries.
 The build scripts download VICE separately; its source and binaries are not
 committed to this repository. They are not covered by the host's MIT grant.
 
+The local `patches/vice-host-modem.patch` enables RS-232 resources, routes the
+serial backend to project-owned `src/vice_modem.c`, exports a narrow host
+configuration ABI, and guards ACIA snapshot stubs when serial is enabled.
+VICE networking remains disabled. Patch context retains upstream's GPL
+terms; project-owned adapter code is MIT-licensed. Distributed patched cores
+must satisfy VICE's GPL obligations, including the patch and adapter sources.
+The local core build records their hashes beside the upstream revision.
+
 ### Machine assets
 
 VICE's README identifies Commodore machine ROMs as separately copyrighted.
@@ -65,6 +73,31 @@ code or packaged project documentation. No publisher font
 is bundled. See [the bookshelf reference](docs/turbo-macro-pro.md) for
 sources, key-symbol conversion, and native-version caveats. Review
 applicable rights before redistribution or broadcast.
+
+## tcpser modem emulator
+
+Source: https://github.com/go4retro/tcpser
+
+Pinned revision: fe7feff4862406b277e009d14c219f5d16cf1222
+
+The upstream README specifies GNU GPL version 2 or, at the user's option,
+a later version. Upstream identifies Jim Brain as the copyright holder;
+retain upstream copyright and contributor notices. The pinned checkout
+contains its license statement in README.md, not a separate COPYING file.
+
+`scripts/build-tcpser.sh` downloads and builds the source without copying
+implementation code into the MIT host. Source remains under ignored
+`vendor/tcpser/`; the executable, upstream README, and revision record remain
+under ignored `.tools/tcpser/`. The build does not start the program.
+The opt-in host `--modem` option launches it as a separate child process,
+communicating over private IP232 transport. No tcpser implementation code
+is linked into the host. See [modem behavior](docs/modem.md).
+
+If redistributing tcpser binaries, include the applicable GPL license text,
+preserve notices, and meet the GPL's corresponding-source requirements for
+the distribution, including any modifications and necessary build scripts.
+A revision record or download script alone does not satisfy those duties.
+Do not describe a bundle containing tcpser as MIT-only.
 
 ## Optional mechanical sound recordings
 

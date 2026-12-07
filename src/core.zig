@@ -9,6 +9,10 @@ const Viewer = @import("viewer.zig").Viewer;
 const SetPort = @TypeOf(&c.retro_set_controller_port_device);
 const Keyboard = c.retro_keyboard_callback;
 const DiskControl = c.retro_disk_control_callback;
+const ModemApi = struct {
+    attach: *const fn (c_int) callconv(.c) c_int,
+    failed: *const fn () callconv(.c) c_int,
+};
 
 // Header-derived function types keep our dynamically loaded ABI checked by
 // the compiler without linking the executable against a particular core.
@@ -66,6 +70,7 @@ pub const Core = struct {
     failed: ?anyerror = null,
     initialized: bool = false,
     loaded: bool = false,
+    modem_api: ?ModemApi = null,
     expected_ejected: ?bool = null,
     reset_frames: u8 = 0,
     video_frames: u64 = 0,
@@ -138,6 +143,29 @@ pub const Core = struct {
         }
         self.api.retro_get_system_av_info(&self.av);
         if (self.failed) |err| return err;
+    }
+
+    pub fn attachModem(self: *Core, fd: c_int) !void {
+        if (self.modem_api == null) {
+            self.modem_api = .{
+                .attach = self.api.library.lookup(
+                    @FieldType(ModemApi, "attach"),
+                    "c64_host_modem_attach",
+                ) orelse return error.ModemUnsupported,
+                .failed = self.api.library.lookup(
+                    @FieldType(ModemApi, "failed"),
+                    "c64_host_modem_failed",
+                ) orelse return error.ModemUnsupported,
+            };
+        }
+        if (self.modem_api.?.attach(fd) != 0) {
+            return error.ModemConfigurationFailed;
+        }
+    }
+
+    pub fn modemFailed(self: *Core) bool {
+        const api = self.modem_api orelse return true;
+        return api.failed() != 0;
     }
 
     pub fn run(self: *Core) !void {

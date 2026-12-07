@@ -1,0 +1,80 @@
+diff --git a/Makefile.common b/Makefile.common
+index b87b99b..975b999 100644
+--- a/Makefile.common
++++ b/Makefile.common
+@@ -160,7 +160,7 @@ SOURCES_C_COMMON := \
+     $(EMU)/romset.c \
+     $(EMU)/rs232drv/rs232.c \
+     $(EMU)/rs232drv/rs232drv.c \
+-    $(EMU)/rs232drv/rs232net.c \
++    $(RETRODEP)/c64-host-modem.c \
+     $(EMU)/rs232drv/rsuser.c \
+     $(EMU)/screenshot.c \
+     $(EMU)/snapshot.c \
+diff --git a/include/config.h b/include/config.h
+index 3fb6692..63815c4 100644
+--- a/include/config.h
++++ b/include/config.h
+@@ -47,6 +47,9 @@
+ 
+ #undef HAVE_NETWORK
+ 
++/* Host-owned nonblocking RS-232 transport; no VICE network listeners. */
++#define HAVE_RS232NET 1
++
+ #define HAVE_U_SHORT 1
+ 
+ /* Define to 1 if you have the declaration of `sys_siglist', and to 0 if you don't. */
+diff --git a/libretro/link.T b/libretro/link.T
+index b0c262d..f3c5238 100644
+--- a/libretro/link.T
++++ b/libretro/link.T
+@@ -1,5 +1,5 @@
+ {
+-   global: retro_*;
++   global: retro_*; c64_host_modem_*;
+    local: *;
+ };
+ 
+diff --git a/retrodep/snapshot_stream.c b/retrodep/snapshot_stream.c
+index a0b3325..2c484dd 100644
+--- a/retrodep/snapshot_stream.c
++++ b/retrodep/snapshot_stream.c
+@@ -37,7 +37,7 @@
+ #define container_of(ptr, type, member) ((type*)((char*)(ptr) - offsetof(type, member)))
+ #endif
+ 
+-#ifndef acia1_snapshot_read_module
++#if !defined(HAVE_RS232DEV) && !defined(HAVE_RS232NET)
+ int acia1_snapshot_read_module(struct snapshot_s *p) { return 0; };
+ #endif
+ 
+@@ -45,7 +45,7 @@ int acia1_snapshot_read_module(struct snapshot_s *p) { return 0; };
+ int _acia_snapshot_read_module(struct snapshot_s *p) { return 0; };
+ #endif
+ 
+-#ifndef acia1_store
++#if !defined(HAVE_RS232DEV) && !defined(HAVE_RS232NET)
+ void acia1_store(uint16_t a, uint8_t b) {};
+ #endif
+ 
+diff --git a/vice/src/rs232drv/rs232.c b/vice/src/rs232drv/rs232.c
+index 213eb8d..efa09c5 100644
+--- a/vice/src/rs232drv/rs232.c
++++ b/vice/src/rs232drv/rs232.c
+@@ -142,13 +142,8 @@ static int rs232_is_physical_device(int device)
+ {
+     DBG(("rs232_is_physical_device device:%d devfile:%s", device, rs232_devfile[device]));
+ #ifdef HAVE_RS232NET
+-    vice_network_socket_address_t *ad = NULL;
+-
+-    ad = vice_network_address_generate(rs232_devfile[device], 0);
+-    if (ad != NULL) {
+-        DBG(("rs232_is_physical_device: no (network)"));
+-        return 0;
+-    }
++    /* The host supplies a private transport, never an address or path. */
++    return 0;
+ #endif
+     DBG(("rs232_is_physical_device: yes"));
+     return 1;

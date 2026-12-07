@@ -98,6 +98,7 @@ const Arguments = struct {
     save_dir: []const u8 = "",
     seconds: ?f64 = null,
     mute: bool = false,
+    modem: bool = false,
     borderless: bool = false,
     commentary: bool = false,
     keyboard_sound: ?[]const u8 = @import("mechanical_sound.zig").keyboard_path,
@@ -120,7 +121,7 @@ fn parseArguments(args: []const [:0]u8) !?Arguments {
                     "[--system-dir DIR] [--save-dir DIR] " ++
                     "[--text-charset FILE] [--history-ms N] " ++
                     "[--firmware stock|jiffydos] [--mute] [--borderless] " ++
-                    "[--commentary] " ++
+                    "[--commentary] [--modem] " ++
                     "[--keyboard-sound WAV | --no-keyboard-sound] " ++
                     "[--no-joystick-sound] [--no-power-sound]\n",
                 .{},
@@ -133,6 +134,10 @@ fn parseArguments(args: []const [:0]u8) !?Arguments {
         }
         if (std.mem.eql(u8, flag, "--commentary")) {
             result.commentary = true;
+            continue;
+        }
+        if (std.mem.eql(u8, flag, "--modem")) {
+            result.modem = true;
             continue;
         }
         if (std.mem.eql(u8, flag, "--mute")) {
@@ -391,6 +396,14 @@ fn run(allocator: std.mem.Allocator, requested: Arguments) !void {
     defer catalog.deinit();
     var controller: Controller = .{ .catalog = &catalog };
 
+    // The host owns the modem, independently of any resident/socket client.
+    // Keep its transport alive through core shutdown and serial cleanup.
+    var modem: ?@import("modem.zig").Modem = if (args.modem)
+        try @import("modem.zig").Modem.start(allocator)
+    else
+        null;
+    defer if (modem) |*device| device.deinit();
+
     // Keep these objects at stable addresses: native callbacks refer to them.
     var clock = try std.time.Timer.start();
     var viewer = try Viewer.init(args.mute, args.borderless);
@@ -414,6 +427,13 @@ fn run(allocator: std.mem.Allocator, requested: Arguments) !void {
     // Keep only one then; reserve the full ring before the paced loop.
     core.history.fps = 0;
     try core.start();
+    if (modem) |device| {
+        core.attachModem(device.fd) catch |err| {
+            std.log.err("Cannot configure modem; rebuild the core with " ++
+                "./scripts/build-core.sh", .{});
+            return err;
+        };
+    }
     if (!std.math.isFinite(core.av.timing.fps) or
         core.av.timing.fps < 1 or core.av.timing.fps > 1000)
         return error.InvalidFrameRate;
@@ -508,6 +528,16 @@ fn run(allocator: std.mem.Allocator, requested: Arguments) !void {
         }
         if (core.quit) break;
         try core.run();
+        if (modem) |*device| {
+            const running = device.running();
+            if (!device.failed and (!running or core.modemFailed())) {
+                device.failed = true;
+                try core.attachModem(-1);
+                device.terminate();
+                std.log.err("Modem failed; C64 continues offline. " ++
+                    "No restart or redial was attempted.", .{});
+            }
+        }
         try viewer.configureAudio(core.av.timing.sample_rate);
         if (capture.commentary.take()) |text| {
             viewer.commentary.set(text, clock.read());
@@ -633,6 +663,19 @@ test "commentary is an opt-in native startup switch" {
         @constCast("--commentary"),
     })).?;
     try std.testing.expect(options.commentary);
+}
+
+test "modem is an opt-in native startup switch" {
+    const defaults = (try parseArguments(&.{@constCast("c64-host")})).?;
+    try std.testing.expect(!defaults.modem);
+
+    const options = (try parseArguments(&.{
+        @constCast("c64-host"),
+        @constCast("--modem"),
+        @constCast("--mute"),
+    })).?;
+    try std.testing.expect(options.modem);
+    try std.testing.expect(options.mute);
 }
 
 test "borderless is an opt-in native startup switch" {

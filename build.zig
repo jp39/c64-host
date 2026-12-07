@@ -16,6 +16,10 @@ pub fn build(b: *std.Build) void {
         .file = b.path("src/log_bridge.c"),
         .flags = &.{"-std=c99"},
     });
+    module.addCSourceFile(.{
+        .file = b.path("src/modem_process.c"),
+        .flags = &.{"-std=c99"},
+    });
     module.link_libc = true;
     const exe = b.addExecutable(.{ .name = "c64-host", .root_module = module });
     b.installArtifact(exe);

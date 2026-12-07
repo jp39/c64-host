@@ -20,9 +20,26 @@ if [[ "$(git -C "$source_dir" rev-parse HEAD)" != "$revision" ]]; then
     exit 1
 fi
 
+# Apply only the reviewed adapter patch; never force through conflicts.
+patch_file="$PWD/patches/vice-host-modem.patch"
+if git -C "$source_dir" apply --check "$patch_file" 2>/dev/null; then
+    git -C "$source_dir" apply "$patch_file"
+elif ! git -C "$source_dir" apply --reverse --check "$patch_file"; then
+    echo "VICE modem patch conflicts with local changes" >&2
+    exit 1
+fi
+
+cp src/vice_modem.c "$source_dir/retrodep/c64-host-modem.c"
 make -C "$source_dir" -j"${JOBS:-4}" EMUTYPE=x64sc
 
 # Binaries and their provenance stay local, outside the committed sources.
 mkdir -p assets/cores
-cp "$source_dir/vice_x64sc_libretro.so" assets/cores/
+# Replace the inode, never overwrite code mapped by a running host.
+core_file=$(mktemp assets/cores/.vice-core.XXXXXX)
+trap 'rm -f "$core_file"' EXIT
+cp "$source_dir/vice_x64sc_libretro.so" "$core_file"
+chmod 755 "$core_file"
+mv -f "$core_file" assets/cores/vice_x64sc_libretro.so
 printf '%s\n' "$revision" > assets/cores/source-revision.txt
+sha256sum patches/vice-host-modem.patch src/vice_modem.c \
+    > assets/cores/host-modem-sources.sha256

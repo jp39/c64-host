@@ -14,16 +14,27 @@ behavior and limitations.
 ## Quick start
 
 On Linux x86-64, install Bash, curl, Git, Make, a C/C++ toolchain, and the
-SDL2 runtime (`libSDL2-2.0.so.0`). The build script sets up Zig and the VICE
-core locally. Run these commands from the repository root:
+SDL2 runtime (`libSDL2-2.0.so.0`). The build script sets up Zig, the VICE
+core, and a pinned tcpser modem emulator locally. Run these commands from
+the repository root:
 
 ```bash
 ./scripts/build.sh
 ./zig-out/bin/c64-host
 ```
 
-This opens BASIC. Close the window to stop it. To see the C64 do something
-without the resident, try `./zig-out/bin/c64-host --script examples/demo.json`.
+The tcpser build installs `.tools/tcpser/tcpser`, its upstream README/license
+statement, and a source revision record. To build just this dependency, run
+`./scripts/build-tcpser.sh`. Its ignored source checkout is `vendor/tcpser/`;
+after provisioning, it can rebuild offline. Unexpected revisions or modified
+tracked sources are rejected rather than overwritten. Add `--modem` to
+`./zig-out/bin/c64-host` or `./scripts/c64-pi` to start an owned modem with a
+1200-baud user-port interface. Select **User Port, 1200 baud** in CCGMS or
+Novaterm. See [modem setup and safety](docs/modem.md).
+
+The host opens BASIC. Close the window to stop it. To see the C64 do
+something without the resident, try
+`./zig-out/bin/c64-host --script examples/demo.json`.
 
 For OBS window capture without desktop decorations, use
 `./zig-out/bin/c64-host --borderless` or `./scripts/c64-pi --borderless`.
