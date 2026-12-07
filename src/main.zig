@@ -98,6 +98,7 @@ const Arguments = struct {
     save_dir: []const u8 = "",
     seconds: ?f64 = null,
     mute: bool = false,
+    borderless: bool = false,
     keyboard_sound: ?[]const u8 = @import("mechanical_sound.zig").keyboard_path,
     joystick_sound: bool = true,
     power_sound: bool = true,
@@ -117,12 +118,16 @@ fn parseArguments(args: []const [:0]u8) !?Arguments {
                     "[--disks DIR] [--storage-disks DIR] " ++
                     "[--system-dir DIR] [--save-dir DIR] " ++
                     "[--text-charset FILE] [--history-ms N] " ++
-                    "[--firmware stock|jiffydos] [--mute] " ++
+                    "[--firmware stock|jiffydos] [--mute] [--borderless] " ++
                     "[--keyboard-sound WAV | --no-keyboard-sound] " ++
                     "[--no-joystick-sound] [--no-power-sound]\n",
                 .{},
             );
             return null;
+        }
+        if (std.mem.eql(u8, flag, "--borderless")) {
+            result.borderless = true;
+            continue;
         }
         if (std.mem.eql(u8, flag, "--mute")) {
             result.mute = true;
@@ -381,7 +386,7 @@ fn run(allocator: std.mem.Allocator, requested: Arguments) !void {
 
     // Keep these objects at stable addresses: native callbacks refer to them.
     var clock = try std.time.Timer.start();
-    var viewer = try Viewer.init(args.mute);
+    var viewer = try Viewer.init(args.mute, args.borderless);
     defer viewer.deinit();
 
     var core = try Core.init(
@@ -602,6 +607,19 @@ fn run(allocator: std.mem.Allocator, requested: Arguments) !void {
             args.output,
         },
     );
+}
+
+test "borderless is an opt-in native startup switch" {
+    const defaults = (try parseArguments(&.{@constCast("c64-host")})).?;
+    try std.testing.expect(!defaults.borderless);
+
+    const options = (try parseArguments(&.{
+        @constCast("c64-host"),
+        @constCast("--borderless"),
+        @constCast("--mute"),
+    })).?;
+    try std.testing.expect(options.borderless);
+    try std.testing.expect(options.mute);
 }
 
 test {

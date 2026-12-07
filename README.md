@@ -21,6 +21,13 @@ core locally. Run these commands from the repository root:
 This opens BASIC. Close the window to stop it. To see the C64 do something
 without the resident, try `./zig-out/bin/c64-host --script examples/demo.json`.
 
+For OBS window capture without desktop decorations, use
+`./zig-out/bin/c64-host --borderless` or `./scripts/c64-pi --borderless`.
+The default is decorated. This startup-only option preserves the C64 picture
+and emulated border, aspect ratio, resizing, audio, and input. Attaching to
+an existing host leaves it unchanged; the launcher retains the option in
+its resume command. There is no runtime decoration toggle.
+
 ## Mechanical sounds
 
 For recorded keyboard impacts, joystick clicks, and a power-switch rocker,

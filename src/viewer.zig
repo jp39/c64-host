@@ -49,7 +49,7 @@ pub const Viewer = struct {
     peak: u16 = 0,
     muted: bool,
 
-    pub fn init(muted: bool) !Viewer {
+    pub fn init(muted: bool, borderless: bool) !Viewer {
         var self: Viewer = .{
             .api = try dynamic.open(Api, "libSDL2-2.0.so.0"),
             .muted = muted,
@@ -60,13 +60,15 @@ pub const Viewer = struct {
         if (self.api.SDL_Init(c.SDL_INIT_VIDEO | audio_flag) != 0) {
             return self.failure();
         }
+        // Only desktop decorations change; keep the resizable content area.
+        const border_flag: u32 = if (borderless) c.SDL_WINDOW_BORDERLESS else 0;
         self.window = self.api.SDL_CreateWindow(
             "C64 Zig host",
             c.SDL_WINDOWPOS_CENTERED,
             c.SDL_WINDOWPOS_CENTERED,
             768,
             544,
-            c.SDL_WINDOW_RESIZABLE,
+            @as(u32, c.SDL_WINDOW_RESIZABLE) | border_flag,
         ) orelse return self.failure();
 
         // Do not request vsync: the emulated machine owns the frame cadence.
