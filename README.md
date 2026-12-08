@@ -70,6 +70,8 @@ No Pi session or login is needed. The guides are saved in Git-ignored
 `assets/bookshelf/` and are not covered by this project's MIT license.
 For native assembler/editor help, see the optional
 [Turbo Macro Pro shelf reference](docs/turbo-macro-pro.md).
+The optional [BBS directory](docs/bbs-directory.md) is a dated local
+snapshot of c64bbslist.com, available through the same bookshelf tools.
 
 For optional JiffyDOS manuals and licensed ROM purchases, see
 [JiffyDOS setup](docs/jiffydos.md). New resident hosts prefer JiffyDOS when

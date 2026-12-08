@@ -210,6 +210,16 @@ or publishing excerpts, captures, or broadcasts containing their content.
 
 Archive: https://www.zimmers.net/anonftp/pub/cbm/c64/manuals/index.html
 
+## Optional BBS directory
+
+The operator-provisioned `assets/bookshelf/bbs-directory.txt` is a dated
+reference snapshot of https://www.c64bbslist.com/ and its embedded public
+spreadsheet, credited there to Microtown BBS. The listing text remains
+third-party reference material, not covered by the project MIT license.
+Public access is not a redistribution grant. It is ignored, not packaged;
+review applicable rights before redistribution or broadcast. See
+[the directory reference](docs/bbs-directory.md) for provenance and limits.
+
 ## Optional Pi SDK resident dependencies
 
 The TypeScript resident uses `@earendil-works/pi-coding-agent` 1.7.0 and its
