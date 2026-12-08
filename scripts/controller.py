@@ -142,5 +142,8 @@ class Controller:
     def eject_disk(self):
         return self.command("eject_disk")
 
+    def select_drive(self, drive):
+        return self.command("select_drive", drive=drive)
+
     def reset(self):
         return self.command("reset")

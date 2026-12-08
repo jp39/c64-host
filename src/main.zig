@@ -49,6 +49,13 @@ const Driver = struct {
         try self.core.insertDisk(path, readonly);
     }
 
+    pub fn selectDrive(
+        self: *Driver,
+        device: @import("sdcard.zig").Device,
+    ) !void {
+        try self.core.selectDrive(device);
+    }
+
     pub fn reset(self: *Driver) !void {
         try self.core.reset();
     }
@@ -427,6 +434,10 @@ fn run(allocator: std.mem.Allocator, requested: Arguments) !void {
     // Keep only one then; reserve the full ring before the paced loop.
     core.history.fps = 0;
     try core.start();
+    if (catalog.hasCards()) {
+        try core.attachSd2iec(args.core);
+        controller.state.sd2iec_available = true;
+    }
     if (modem) |device| {
         core.attachModem(device.fd) catch |err| {
             std.log.err("Cannot configure modem; rebuild the core with " ++

@@ -13,6 +13,8 @@ pub const State = struct {
     now_ns: u64 = 0,
     epoch: u64 = 0,
     typing: bool = false,
+    drive: @import("sdcard.zig").Device = .@"1541",
+    sd2iec_available: bool = false,
     inserted_disk_id: ?[]const u8 = null,
 };
 
@@ -35,6 +37,7 @@ pub const Controller = struct {
     input: Input = .{},
     state: State = .{},
     owns_controls: bool = false,
+    media_ids: [2]?[]const u8 = .{ null, null },
 
     pub fn submit(
         self: *Controller,
@@ -186,13 +189,29 @@ pub const Controller = struct {
                 driver,
             ),
             .insert_disk => {
+                if (self.catalog.device(command.disk) != self.state.drive)
+                    return error.WrongMediaForDrive;
+                const path = try self.catalog.prepare(command.disk);
                 self.state.inserted_disk_id = null;
                 try driver.insertDisk(
-                    try self.catalog.prepare(command.disk),
+                    path,
                     self.catalog.readonly(command.disk, command.readonly),
                 );
                 self.state.inserted_disk_id =
                     self.catalog.infos.items[command.disk].id;
+            },
+            .select_drive => {
+                if (command.drive == .sd2iec and
+                    !self.state.sd2iec_available)
+                {
+                    return error.SdcardUnavailable;
+                }
+                try driver.selectDrive(command.drive);
+                self.media_ids[@intFromEnum(self.state.drive)] =
+                    self.state.inserted_disk_id;
+                self.state.drive = command.drive;
+                self.state.inserted_disk_id =
+                    self.media_ids[@intFromEnum(command.drive)];
             },
             .label_disk => unreachable,
             .eject_disk => {
@@ -222,6 +241,8 @@ const FakeDriver = struct {
     pads: [2]u16 = .{ 0, 0 },
     resets: usize = 0,
     fail_reset: bool = false,
+    fail_select: bool = false,
+    selections: usize = 0,
     pub fn setKeys(self: *FakeDriver, keys: [512]bool) !void {
         self.keys = keys;
     }
@@ -230,6 +251,13 @@ const FakeDriver = struct {
     }
     pub fn insertDisk(_: *FakeDriver, _: [:0]const u8, _: bool) !void {}
     pub fn ejectDisk(_: *FakeDriver) !void {}
+    pub fn selectDrive(
+        self: *FakeDriver,
+        _: @import("sdcard.zig").Device,
+    ) !void {
+        self.selections += 1;
+        if (self.fail_select) return error.DriveSwitchUncertain;
+    }
     pub fn reset(self: *FakeDriver) !void {
         if (self.fail_reset) return error.ResetFailed;
         self.resets += 1;
@@ -297,6 +325,72 @@ test "main-thread application, reset, failures, and nonwaiting expiry" {
     const outcome = try controller.outcome(failed);
     try std.testing.expectEqual(.failed, outcome.status);
     try std.testing.expectEqualStrings("ResetFailed", outcome.@"error".?);
+}
+
+test "drive selection preserves input, disk intent, and truthful failures" {
+    var catalog = try Catalog.init(std.testing.allocator, null, null);
+    defer catalog.deinit();
+    var controller: Controller = .{ .catalog = &catalog };
+    var driver: FakeDriver = .{};
+    var script: FakeScript = .{};
+    const first = "11111111111111111111111111111111";
+    const second = "22222222222222222222222222222222";
+    const third = "33333333333333333333333333333333";
+    const fourth = "44444444444444444444444444444444";
+    const select: Command = .{ .kind = .select_drive, .drive = .sd2iec };
+
+    _ = try controller.submit(first, select);
+    try controller.service(&script, &driver, 0);
+    const unavailable = try controller.outcome(first);
+    try std.testing.expectEqualStrings(
+        "SdcardUnavailable",
+        unavailable.@"error".?,
+    );
+    try std.testing.expectEqual(@as(usize, 0), driver.selections);
+    try std.testing.expectEqual(.@"1541", controller.state.drive);
+
+    controller.state.sd2iec_available = true;
+    controller.state.inserted_disk_id = "remembered";
+    var press: Command = .{ .kind = .keys, .duration_ms = 100 };
+    press.down['a'] = true;
+    try controller.input.apply(press, 0, &driver);
+    _ = try controller.submit(second, select);
+    try controller.service(&script, &driver, 50000000);
+    try std.testing.expectEqual(.sd2iec, controller.state.drive);
+    try std.testing.expect(controller.state.inserted_disk_id == null);
+    try std.testing.expectEqualStrings("remembered", controller.media_ids[0].?);
+    try std.testing.expect(driver.keys['a']);
+    try std.testing.expectEqual(@as(u64, 0), controller.state.epoch);
+    try std.testing.expectEqual(@as(usize, 0), driver.resets);
+
+    // Reject mismatched media before file access or lazy allocation.
+    try catalog.entries.append(catalog.arena.allocator(), .{
+        .path = "unallocated.d64",
+        .slot = 0,
+    });
+    _ = try controller.submit(third, .{ .kind = .insert_disk });
+    try controller.service(&script, &driver, 60000000);
+    const rejected = try controller.outcome(third);
+    try std.testing.expectEqualStrings(
+        "WrongMediaForDrive",
+        rejected.@"error".?,
+    );
+    try std.testing.expect(controller.state.inserted_disk_id == null);
+
+    driver.fail_select = true;
+    const back: Command = .{ .kind = .select_drive, .drive = .@"1541" };
+    _ = try controller.submit(fourth, back);
+    try controller.service(&script, &driver, 70000000);
+    const uncertain = try controller.outcome(fourth);
+    try std.testing.expectEqualStrings(
+        "DriveSwitchUncertain",
+        uncertain.@"error".?,
+    );
+    try std.testing.expectEqual(.sd2iec, controller.state.drive);
+    _ = try controller.submit(fourth, back);
+    try controller.service(&script, &driver, 100000000);
+    try std.testing.expectEqual(@as(usize, 2), driver.selections);
+    try std.testing.expect(!driver.keys['a']);
 }
 
 test "bounded queue, receipts, and idempotent command IDs" {

@@ -3,8 +3,10 @@
 ## Scope of the project license
 
 The root MIT license covers project-owned host code, scripts, examples, and
-documentation. It does not relicense dependencies, downloaded toolchains,
-emulator cores, machine ROMs, disk images, games, or sound recordings.
+documentation except files explicitly marked otherwise. The native SD2IEC
+port's C code, headers, and VICE patch are GPL-2.0-only.
+MIT does not relicense dependencies, downloaded toolchains, emulator cores,
+machine ROMs, disk images, games, or sound recordings.
 
 The permissive libretro API header and SDL licenses are compatible with
 licensing our own code under MIT. MIT is also GPL-compatible: our code can
@@ -73,6 +75,27 @@ code or packaged project documentation. No publisher font
 is bundled. See [the bookshelf reference](docs/turbo-macro-pro.md) for
 sources, key-symbol conversion, and native-version caveats. Review
 applicable rights before redistribution or broadcast.
+
+## Native SD2IEC port
+
+Source: https://sd2iec.de/
+
+Evaluated source revision: 1.0.0atentdead0-57-ge2dd332
+
+SD2IEC is GNU GPL version 2 **only**, not GPL-2.0-or-later. Retain its
+copyright and contributor notices, including the FAT implementation's
+separate notices. The port reuses source locally without committing
+the upstream archive or binaries. Module/header hashes pin that source.
+
+The native hardware layer and VICE adapter under `native/sd2iec/`, plus
+`patches/vice-host-sd2iec.patch`, are explicitly GPL-2.0-only, not MIT.
+Build/test scripts and documentation remain MIT. See the [port notes and
+build recipe](native/sd2iec/README.md) and its copy of GPLv2 in `COPYING`.
+
+The port combines the firmware with VICE in one process. Its separate
+shared-library boundary is not a copyleft exemption. Before distributing
+a combination, review the complete host/core distribution and meet the
+GPLv2 corresponding-source, notice, and build-script obligations.
 
 ## tcpser modem emulator
 

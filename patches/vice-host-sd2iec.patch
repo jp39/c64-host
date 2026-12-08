@@ -1,0 +1,98 @@
+diff --git a/vice/src/c64/c64cia2.c b/vice/src/c64/c64cia2.c
+index 1196329..598c53d 100644
+--- a/vice/src/c64/c64cia2.c
++++ b/vice/src/c64/c64cia2.c
+@@ -159,7 +159,8 @@ static void store_ciapa(cia_context_t *cia_context, CLOCK rclk, uint8_t byte)
+                 Bit 5  Serial Bus Data Output
+                 Bit 4  Serial Bus Clock Pulse Output
+                 Bit 3  Serial Bus ATN Signal Output */
+-            (*iecbus_callback_write)((uint8_t)tmp, maincpu_clk + !(cia_context->write_offset));
++            c64_sd2iec_write((uint8_t)tmp,
++                               maincpu_clk + !(cia_context->write_offset));
+         }
+     }
+ }
+@@ -210,7 +211,7 @@ static uint8_t read_ciapa(cia_context_t *cia_context)
+             Bit 5  Serial Bus Data Output
+             Bit 4  Serial Bus Clock Pulse Output
+             Bit 3  Serial Bus ATN Signal Output */
+-        value |= (*iecbus_callback_read)(maincpu_clk);
++        value |= c64_sd2iec_read(maincpu_clk);
+     }
+ 
+     if (!(cia_context->c_cia[CIA_DDRA] & 4)) {
+diff --git a/vice/src/c64/c64iec.c b/vice/src/c64/c64iec.c
+index b216dbc..dfec5a2 100644
+--- a/vice/src/c64/c64iec.c
++++ b/vice/src/c64/c64iec.c
+@@ -127,6 +127,11 @@ void iec_update_ports(void)
+ {
+     unsigned int unit;
+ 
++    if (c64_host_sd2iec_enabled()) {
++        int output = c64_host_sd2iec_output();
++        iecbus.drv_bus[8] = ((output & 2) ? 0x80 : 0) |
++                            ((output & 4) ? 0x40 : 0);
++    }
+     iecbus.cpu_port = iecbus.cpu_bus;
+     for (unit = 4; unit < 8 + NUM_DISK_UNITS; unit++) {
+         iecbus.cpu_port &= iecbus.drv_bus[unit];
+@@ -185,6 +190,8 @@ int c64iec_get_active_state(void)
+     return c64iec_active;
+ }
+ 
++#include "../../../retrodep/c64-host-sd2iec.c"
++
+ /* KLUDGES: dummy to satisfy linker, unused */
+ uint8_t plus4tcbm_outputa[2], plus4tcbm_outputb[2], plus4tcbm_outputc[2];
+ 
+diff --git a/vice/src/c64/c64iec.h b/vice/src/c64/c64iec.h
+index 82bf7dc..b467fcf 100644
+--- a/vice/src/c64/c64iec.h
++++ b/vice/src/c64/c64iec.h
+@@ -31,6 +31,12 @@
+ #ifndef VICE_C64IEC_H
+ #define VICE_C64IEC_H
+ 
++#include "types.h"
++int c64_host_sd2iec_enabled(void);
++int c64_host_sd2iec_output(void);
++uint8_t c64_sd2iec_read(CLOCK clock);
++void c64_sd2iec_write(uint8_t data, CLOCK clock);
++
+ void c64iec_init(void);
+ void c64iec_enable(int val);
+ 
+diff --git a/vice/src/iecbus/iecbus.c b/vice/src/iecbus/iecbus.c
+index bcf3c60..1cd38c1 100644
+--- a/vice/src/iecbus/iecbus.c
++++ b/vice/src/iecbus/iecbus.c
+@@ -26,6 +26,10 @@
+ 
+ /* #define DEBUG_IECBUS */
+ 
++#ifdef __X64SC__
++extern int c64_host_sd2iec_enabled(void);
++#endif
++
+ #include "vice.h"
+ 
+ #include <stdio.h>
+@@ -442,6 +446,17 @@ static void calculate_callback_index(void)
+                      | (iecbus_device[6] << 14)
+                      | (iecbus_device[7] << 16);
+ 
++#ifdef __X64SC__
++    if (c64_host_sd2iec_enabled()) {
++        /* The card owns device 8, not the disabled 1541 or trap backend.
++         * Use the shared-bus path even when no other device is attached.
++         */
++        iecbus_device[8] = IECBUS_DEVICE_NONE;
++        iecbus_callback_read = iecbus_cpu_read_conf3;
++        iecbus_callback_write = iecbus_cpu_write_conf3;
++        return;
++    }
++#endif
+     switch (callback_index) {
+         case 0:
+             iecbus_callback_read = iecbus_cpu_read_conf0;

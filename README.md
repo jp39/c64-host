@@ -43,6 +43,19 @@ and emulated border, aspect ratio, resizing, audio, and input. Attaching to
 an existing host leaves it unchanged; the launcher retains the option in
 its resume command. There is no runtime decoration toggle.
 
+## SD cards and SID playback
+
+Add read-only FAT `.img` cards alongside D64s in
+`assets/disks/software/`. The resident can choose a card from
+`list_disks`, select SD2IEC with `select_drive`, and use `insert_disk`
+or `eject_disk` on that slot. Switching back restores the 1541's own
+media, without clearing C64 RAM. Standard IEC and JiffyDOS are supported.
+
+See the [SD2IEC guide](native/sd2iec/README.md) for build provenance,
+limitations, GPL licensing, and preparing SIDPLAY64 with all 1,096 tunes
+from Ultimate SID Playlist v0.73. Player, music, and generated cards remain
+local ignored assets.
+
 ## Mechanical sounds
 
 For recorded keyboard impacts, joystick clicks, and a power-switch rocker,
@@ -145,5 +158,7 @@ operator overrides, and recovery records.
 - [Architecture](docs/architecture.md) and [test results](docs/results.md)
 - [Development checks](AGENTS.md)
 
-Project code and docs are [MIT-licensed](LICENSE). VICE, ROMs, and other
-assets have separate terms; see [third-party notices](THIRD_PARTY_NOTICES.md).
+Project code and docs are [MIT-licensed](LICENSE), except for the explicitly
+GPL-2.0-only [native SD2IEC port](native/sd2iec/README.md).
+VICE, ROMs, and other assets have separate terms; see
+[third-party notices](THIRD_PARTY_NOTICES.md).

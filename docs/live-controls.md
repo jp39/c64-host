@@ -27,6 +27,28 @@ The provisioned `assets/` directory is ignored by Git. Runtime state
 lives outside the repository; see [storage layout](storage-layout.md). Keep
 private assets outside version control when choosing other paths.
 
+## SD2IEC cards and live equipment replacement
+
+The software catalog also accepts read-only `.img` FAT card images. Put
+them alongside D64 assets under `assets/disks/software/` before host
+startup. Listings still expose only opaque IDs and labels; no host paths
+or protection/allocation metadata are added.
+
+When `status()["sd2iec_available"]` is true, use `select_drive("sd2iec")`
+then `insert_disk(card_id)`. D64s require `select_drive("1541")`.
+Wrong media for the selected equipment is rejected before changing media.
+`eject_disk()` affects the selected drive's slot. Both drives remember
+their own media/eject state across equipment switches and C64 resets.
+`inserted_disk_id` always describes the currently selected drive.
+
+Equipment switching keeps C64 RAM running; it does not enforce a power
+cycle. Switch while I/O is idle, preferably at BASIC, and restart software
+if it does not recognize the replacement. Standard IEC and JiffyDOS work;
+other fastloaders and arbitrary 1541 programs require the 1541. Cards are
+always write-protected and never automatically formatted. See the
+[SD2IEC guide](../native/sd2iec/README.md) for builds, limits, and provisioning
+the complete SIDPLAY64 music card.
+
 ## Controller SDK
 
 The optional SDK uses only the Python 3 standard library:
@@ -131,9 +153,10 @@ Every operation below also requires `id` and `command_id`:
 | --- | --- | --- |
 | `type` | `text` | Type 1–256 ASCII bytes through physical key events. |
 | `joystick` | `port`, `buttons`, `duration_ms` | Hold controls on port 1 or 2. |
-| `insert_disk` | `disk_id`, optional `readonly` | Insert a direct catalog disk. |
+| `insert_disk` | `disk_id`, optional `readonly` | Insert matching media. |
+| `select_drive` | `drive` | Select `1541` or `sd2iec` at device 8. |
 | `label_disk` | `disk_id`, `label` | Change a storage box sticker; empty clears. |
-| `eject_disk` | None | Eject the current disk without deleting it. |
+| `eject_disk` | None | Eject the selected drive's media. |
 | `reset` | None | Reset the emulated computer, not the host process. |
 
 Text supports printable ASCII and CR/LF, not arbitrary Unicode or clipboard
@@ -164,8 +187,9 @@ after its deadline. It does not send signals to PIDs from the socket.
   Query responses own a snapshot of mutable labels, never a borrowed
   buffer that can change during socket transmission.
 - `command_status`: requires `command_id`; returns the retained receipt.
-- `status`: returns `state` with `now_ns`, `epoch`, `typing`, and
-  `inserted_disk_id`. This is host controller state, not emulator memory.
+- `status`: returns `state` with `now_ns`, `epoch`, `typing`, `drive`,
+  `sd2iec_available`, and `inserted_disk_id` (the selected drive's media).
+  This is host controller state, not emulator memory.
   The response also includes the native `host_pid` and `firmware`
   (`stock` or `jiffydos`) outside `state`. Older hosts may omit firmware.
   A null disk ID can also mean media inserted by a trusted operator scenario,

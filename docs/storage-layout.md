@@ -36,6 +36,25 @@ The operator capture client defaults to state `captures/live/`. Tests use
 OS temporary directories and disposable software/storage roots. Firmware
 tests copy only required installed ROMs into their own system directory.
 
+## Read-only SD cards
+
+Software assets include D64 floppies and IMG FAT card images. Images are
+scanned at startup; model listings still contain only ID and label.
+Select the matching equipment with `select_drive`, then use `insert_disk`
+with its catalog ID. There is no fixed SD-card startup option or model
+path argument. Each drive remembers its own inserted/ejected media;
+`eject_disk` and the status media ID apply to the selected drive.
+
+Cards are immutable, bounded to 128 MiB, and never formatted by the host.
+Only one is copied into memory at a time. Switching equipment preserves
+C64 RAM; card insertion and reset return its firmware to the card root.
+
+The locally provisioned SIDPLAY64/1,096-tune card is
+`assets/disks/software/SD Cards/Ultimate-SID-Playlist-0.73.img`. Its
+adjacent JSON manifest maps short filenames to original archive entries
+and hashes. Both are ignored assets, not project-licensed music. See the
+[SD2IEC guide](../native/sd2iec/README.md) to reproduce and validate it.
+
 ## Storage slots
 
 The model sees six storage IDs even before images exist. Each starts with

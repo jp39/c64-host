@@ -9,6 +9,12 @@ const Viewer = @import("viewer.zig").Viewer;
 const SetPort = @TypeOf(&c.retro_set_controller_port_device);
 const Keyboard = c.retro_keyboard_callback;
 const DiskControl = c.retro_disk_control_callback;
+const sdcard = @import("sdcard.zig");
+const SdcardApi = struct {
+    media_changed: *const fn () callconv(.c) void,
+    select: *const fn (c_int) callconv(.c) c_int,
+    failed: *const fn () callconv(.c) c_int,
+};
 const ModemApi = struct {
     attach: *const fn (c_int) callconv(.c) c_int,
     failed: *const fn () callconv(.c) c_int,
@@ -71,6 +77,9 @@ pub const Core = struct {
     initialized: bool = false,
     loaded: bool = false,
     modem_api: ?ModemApi = null,
+    card: ?sdcard.Drive = null,
+    card_api: ?SdcardApi = null,
+    drive: sdcard.Device = .@"1541",
     expected_ejected: ?bool = null,
     reset_frames: u8 = 0,
     video_frames: u64 = 0,
@@ -145,6 +154,50 @@ pub const Core = struct {
         if (self.failed) |err| return err;
     }
 
+    pub fn attachSd2iec(
+        self: *Core,
+        core_path: []const u8,
+    ) !void {
+        const configure = self.api.library.lookup(
+            *const fn (sdcard.Step, sdcard.Reset) callconv(.c) c_int,
+            "retro_c64_host_sd2iec_configure",
+        ) orelse return error.SdcardUnsupported;
+        const select = self.api.library.lookup(
+            @FieldType(SdcardApi, "select"),
+            "retro_c64_host_sd2iec_select",
+        ) orelse return error.SdcardUnsupported;
+        const failed = self.api.library.lookup(
+            @FieldType(SdcardApi, "failed"),
+            "retro_c64_host_sd2iec_failed",
+        ) orelse return error.SdcardUnsupported;
+        const media_changed = self.api.library.lookup(
+            @FieldType(SdcardApi, "media_changed"),
+            "retro_c64_host_sd2iec_media_changed",
+        ) orelse return error.SdcardUnsupported;
+        var card = try sdcard.Drive.init(self.allocator, core_path);
+        errdefer card.deinit(self.allocator);
+        if (configure(card.step, card.reset) != 0)
+            return error.SdcardConfigurationFailed;
+        self.card = card;
+        self.card_api = .{
+            .select = select,
+            .failed = failed,
+            .media_changed = media_changed,
+        };
+    }
+
+    pub fn selectDrive(self: *Core, device: sdcard.Device) !void {
+        if (self.drive == device) return;
+        const api = self.card_api orelse return error.SdcardUnavailable;
+        if (api.select(if (device == .sd2iec) 1 else 0) != 0) {
+            // A native mutation may have partially applied. Stop normally,
+            // never retry or continue with an assumed equipment state.
+            self.failed = error.DriveSwitchUncertain;
+            return error.DriveSwitchUncertain;
+        }
+        self.drive = device;
+    }
+
     pub fn attachModem(self: *Core, fd: c_int) !void {
         if (self.modem_api == null) {
             self.modem_api = .{
@@ -169,7 +222,11 @@ pub const Core = struct {
     }
 
     pub fn run(self: *Core) !void {
+        if (self.failed) |err| return err;
         self.api.retro_run();
+        if (self.card_api) |api| {
+            if (api.failed() != 0) return error.SdcardFailed;
+        }
         if (self.failed) |err| return err;
         if (self.reset_frames > 0) {
             self.reset_frames -= 1;
@@ -178,7 +235,7 @@ pub const Core = struct {
         // VICE's retro_reset path can reinsert an ejected slot. Restore the
         // host's eject intent after the core processes that deferred reset.
         if (self.expected_ejected == true) {
-            if (!self.disks.get_eject_state.?()) try self.ejectDisk();
+            if (!self.disks.get_eject_state.?()) try self.ejectFloppy();
         }
     }
 
@@ -280,6 +337,18 @@ pub const Core = struct {
     }
 
     pub fn ejectDisk(self: *Core) !void {
+        if (self.drive == .sd2iec) {
+            self.card.?.eject(self.allocator) catch |err| {
+                self.failed = err;
+                return err;
+            };
+            self.card_api.?.media_changed();
+        } else {
+            try self.ejectFloppy();
+        }
+    }
+
+    fn ejectFloppy(self: *Core) !void {
         const eject = self.disks.set_eject_state orelse
             return error.DiskInterfaceUnavailable;
 
@@ -295,7 +364,18 @@ pub const Core = struct {
         path: [:0]const u8,
         readonly: bool,
     ) !void {
+        const card_image = std.ascii.endsWithIgnoreCase(path, ".img");
+        if (card_image != (self.drive == .sd2iec))
+            return error.WrongMediaForDrive;
         try self.ejectDisk();
+        if (card_image) {
+            self.card.?.insert(self.allocator, path) catch |err| {
+                if (err == error.SdcardMediaUncertain) self.failed = err;
+                return err;
+            };
+            self.card_api.?.media_changed();
+            return;
+        }
         if (self.disks.get_num_images.?() == 0) {
             if (!self.disks.add_image_index.?()) return error.DiskSlotFailed;
         }
@@ -350,6 +430,7 @@ pub const Core = struct {
         self.powersound.deinit(self.allocator);
         self.options.deinit();
         self.unknown.deinit();
+        if (self.card) |*card| card.deinit(self.allocator);
         self.api.library.close();
     }
 

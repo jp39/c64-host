@@ -64,7 +64,15 @@ pub const Catalog = struct {
                 defer walker.deinit();
                 while (try walker.next()) |entry| {
                     if (entry.kind != .file) continue;
-                    if (!std.ascii.endsWithIgnoreCase(entry.path, ".d64")) {
+                    const floppy = std.ascii.endsWithIgnoreCase(
+                        entry.path,
+                        ".d64",
+                    );
+                    const card = std.ascii.endsWithIgnoreCase(
+                        entry.path,
+                        ".img",
+                    );
+                    if (!floppy and !card) {
                         continue;
                     }
                     if (self.infos.items.len == 128 - storage_names.len) {
@@ -230,6 +238,23 @@ pub const Catalog = struct {
         return entry.path;
     }
 
+    pub fn device(
+        self: *const Catalog,
+        index: usize,
+    ) @import("sdcard.zig").Device {
+        return if (std.ascii.endsWithIgnoreCase(
+            self.entries.items[index].path,
+            ".img",
+        )) .sd2iec else .@"1541";
+    }
+
+    pub fn hasCards(self: *const Catalog) bool {
+        for (0..self.entries.items.len) |index| {
+            if (self.device(index) == .sd2iec) return true;
+        }
+        return false;
+    }
+
     pub fn isStorage(self: *const Catalog, index: usize) bool {
         return self.entries.items[index].slot != null;
     }
@@ -272,7 +297,10 @@ fn validateImage(directory: std.fs.Dir, name: []const u8) !void {
     if (info.kind != .file or (try std.posix.fstat(fd)).nlink != 1) {
         return error.UnsafeDiskImage;
     }
-    if (!validSize(info.size)) return error.InvalidDiskSize;
+    if (std.ascii.endsWithIgnoreCase(name, ".img")) {
+        if (!@import("sdcard.zig").validSize(info.size))
+            return error.InvalidSdcardImage;
+    } else if (!validSize(info.size)) return error.InvalidDiskSize;
 }
 
 fn sectors(track: usize) usize {
@@ -347,6 +375,46 @@ fn validSize(length: u64) bool {
         174848, 175531, 196608, 197376, 205312, 206114 => true,
         else => false,
     };
+}
+
+test "SD cards share opaque catalog IDs and forced software protection" {
+    const allocator = std.testing.allocator;
+    var temporary = std.testing.tmpDir(.{});
+    defer temporary.cleanup();
+    const card = try temporary.dir.createFile("music.IMG", .{});
+    try card.writeAll(&@as([512]u8, @splat(0)));
+    card.close();
+    const root = try temporary.dir.realpathAlloc(allocator, ".");
+    defer allocator.free(root);
+
+    {
+        var catalog = try Catalog.init(allocator, root, null);
+        defer catalog.deinit();
+        try std.testing.expectEqual(@as(usize, 1), catalog.infos.items.len);
+        try std.testing.expect(catalog.hasCards());
+        try std.testing.expectEqual(.sd2iec, catalog.device(0));
+        try std.testing.expectEqual(@as(usize, 0), try catalog.find(
+            catalog.infos.items[0].id,
+        ));
+        try std.testing.expect(catalog.readonly(0, false));
+        try std.testing.expectError(
+            error.SoftwareReadOnly,
+            catalog.labelDisk(0, "NO"),
+        );
+        try std.testing.expect(std.ascii.endsWithIgnoreCase(
+            try catalog.prepare(0),
+            "music.img",
+        ));
+    }
+
+    // Reject malformed envelopes before boot, not during a live transfer.
+    const short = try temporary.dir.createFile("short.img", .{});
+    try short.writeAll("bad");
+    short.close();
+    try std.testing.expectError(
+        error.InvalidSdcardImage,
+        Catalog.init(allocator, root, null),
+    );
 }
 
 test "lazy disks, direct persistence, forced software protection, and locks" {

@@ -20,7 +20,7 @@ if [[ "$(git -C "$source_dir" rev-parse HEAD)" != "$revision" ]]; then
     exit 1
 fi
 
-# Apply only the reviewed adapter patch; never force through conflicts.
+# Apply only the reviewed adapter patches; never force conflicts.
 patch_file="$PWD/patches/vice-host-modem.patch"
 if git -C "$source_dir" apply --check "$patch_file" 2>/dev/null; then
     git -C "$source_dir" apply "$patch_file"
@@ -29,6 +29,16 @@ elif ! git -C "$source_dir" apply --reverse --check "$patch_file"; then
     exit 1
 fi
 
+patch_file="$PWD/patches/vice-host-sd2iec.patch"
+if git -C "$source_dir" apply --check "$patch_file" 2>/dev/null; then
+    git -C "$source_dir" apply "$patch_file"
+elif ! git -C "$source_dir" apply --reverse --check "$patch_file"; then
+    echo "VICE SD2IEC patch conflicts with local changes" >&2
+    exit 1
+fi
+
+bash scripts/build-sd2iec.sh
+cp native/sd2iec/vice-adapter.c "$source_dir/retrodep/c64-host-sd2iec.c"
 cp src/vice_modem.c "$source_dir/retrodep/c64-host-modem.c"
 make -C "$source_dir" -j"${JOBS:-4}" EMUTYPE=x64sc
 
@@ -40,6 +50,13 @@ trap 'rm -f "$core_file"' EXIT
 cp "$source_dir/vice_x64sc_libretro.so" "$core_file"
 chmod 755 "$core_file"
 mv -f "$core_file" assets/cores/vice_x64sc_libretro.so
+core_file=$(mktemp assets/cores/.sd2iec.XXXXXX)
+cp .tools/sd2iec/sd2iec-host.so "$core_file"
+chmod 755 "$core_file"
+mv -f "$core_file" assets/cores/sd2iec-host.so
+cp .tools/sd2iec/sources.sha256 assets/cores/sd2iec-sources.sha256
+sha256sum patches/vice-host-sd2iec.patch native/sd2iec/vice-adapter.c \
+    native/sd2iec/upstream.sha256 >> assets/cores/sd2iec-sources.sha256
 printf '%s\n' "$revision" > assets/cores/source-revision.txt
 sha256sum patches/vice-host-modem.patch src/vice_modem.c \
     > assets/cores/host-modem-sources.sha256

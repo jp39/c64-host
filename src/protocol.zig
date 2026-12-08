@@ -13,6 +13,7 @@ pub const Op = enum {
     keys,
     joystick,
     insert_disk,
+    select_drive,
     label_disk,
     eject_disk,
     reset,
@@ -39,6 +40,7 @@ pub const Request = struct {
     disk_id: ?[]const u8 = null,
     readonly: ?bool = null,
     label: ?[]const u8 = null,
+    drive: ?@import("sdcard.zig").Device = null,
 
     pub fn audioMs(self: Request) !u32 {
         if (self.version != 1) return error.UnsupportedVersion;
@@ -72,6 +74,7 @@ pub const Request = struct {
             "disk_id",
             "readonly",
             "label",
+            "drive",
         };
         const allowed: []const []const u8 = switch (self.op) {
             .observe => &.{ "audio_ms", "history_ms", "frames", "audio" },
@@ -89,6 +92,7 @@ pub const Request = struct {
             },
             .insert_disk => &.{ "command_id", "disk_id", "readonly" },
             .label_disk => &.{ "command_id", "disk_id", "label" },
+            .select_drive => &.{ "command_id", "drive" },
         };
         if (self.history_ms != null or self.frames != null or
             self.audio != null)

@@ -8,6 +8,7 @@ pub const Kind = enum {
     keys,
     joystick,
     insert_disk,
+    select_drive,
     label_disk,
     eject_disk,
     reset,
@@ -26,6 +27,7 @@ pub const Command = struct {
     mask: u16 = 0,
     disk: usize = 0,
     readonly: bool = false,
+    drive: @import("sdcard.zig").Device = .@"1541",
     label: [@import("disks.zig").max_label]u8 = @splat(0),
     label_len: usize = 0,
 
@@ -35,6 +37,7 @@ pub const Command = struct {
             .keys => .keys,
             .joystick => .joystick,
             .insert_disk => .insert_disk,
+            .select_drive => .select_drive,
             .label_disk => .label_disk,
             .eject_disk => .eject_disk,
             .reset => .reset,
@@ -93,6 +96,9 @@ pub const Command = struct {
                 const id = request.disk_id orelse return error.MissingDiskId;
                 result.disk = try catalog.find(id);
                 result.readonly = request.readonly orelse false;
+            },
+            .select_drive => {
+                result.drive = request.drive orelse return error.MissingDrive;
             },
             .label_disk => {
                 const id = request.disk_id orelse return error.MissingDiskId;
