@@ -68,6 +68,22 @@ On the C64, insert this card, load `"SIDPLAY64.PRG",8,1`, then `RUN`.
 Six Returns accept the player's defaults. Space reads a directory;
 Return opens a folder or tune; Delete goes to the parent directory.
 
+For DJ sets, cursor navigation in the loaded directory leaves music
+playing, so highlight the next tune while listening. Changing folders
+(Return on a folder or Delete to its parent) or reloading with Space stops
+playback; it is not background browsing. Prefer the current folder to
+minimize silence, and plan any folder change before the transition.
+This follows the upstream v1.21 source at revision
+`aa607572dfdd09838456ca4a7033f5c97fc00a2e`:
+[`keys_navigate_normal.tas`][sidplay-keys] calls `wjs_resetCia` before those
+operations; [`cia_reset3.tas`][sidplay-reset] disables playback and clears
+the SID registers. This is a source check, not a live continuity test.
+
+[sidplay-keys]:
+https://gitlab.com/6R6/sidplay64-reu/-/blob/aa60757/src/keys_navigate_normal.tas
+[sidplay-reset]:
+  https://gitlab.com/6R6/sidplay64-reu/-/blob/aa607572/src/cia_reset3.tas
+
 ## Implementation and limits
 
 Upstream command parsing, FAT/file operations, D64 operations, the IEC
