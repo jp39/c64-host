@@ -72,10 +72,11 @@ latter can be a blinking cursor. This does not add cursor detection or
 preserve reverse-video styling and colors. Unicode symbols are output-only;
 the typing tool continues to accept its existing ASCII input repertoire.
 
-Frames with unsupported geometry/borders, no majority background, or no
-readable ASCII text still fail. Graphics alone do not establish a text
-screen. Screenshots remain appropriate for uncertain symbols or visual
-information that text omits.
+Frames with unsupported geometry, no majority background, or no readable
+ASCII text still fail. Pixels outside the text grid are ignored; border
+color effects do not prevent recognition. Graphics alone do not establish
+a text screen. Screenshots remain appropriate for uncertain symbols or
+visual information that text omits.
 
 ## Sources and licensing review
 

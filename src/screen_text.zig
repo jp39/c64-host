@@ -103,7 +103,6 @@ pub const Charset = struct {
     pub fn recognize(self: *const Charset, frame: Frame) !Screen {
         if (frame.width != frame_width or frame.height != frame_height or
             frame.pixels.len == 0) return error.UnsupportedTextFrame;
-        if (!hasBorder(frame)) return error.UnsupportedTextFrame;
 
         const background = backgroundCandidate(frame);
         var background_pixels: usize = 0;
@@ -205,19 +204,6 @@ fn hasText(screen: *const Screen) bool {
 
 fn color(frame: Frame, x: usize, y: usize) u24 {
     return @bitCast(frame.rgb(x, y));
-}
-
-fn hasBorder(frame: Frame) bool {
-    const border = color(frame, 0, 0);
-    for (left..right) |x| {
-        if (color(frame, x, top - 1) != border or
-            color(frame, x, bottom) != border) return false;
-    }
-    for (top..bottom) |y| {
-        if (color(frame, left - 1, y) != border or
-            color(frame, right, y) != border) return false;
-    }
-    return true;
 }
 
 fn backgroundCandidate(frame: Frame) u24 {
@@ -420,6 +406,20 @@ test "exact, reverse, cursor, and unknown glyphs from synthetic pixels" {
     try std.testing.expectEqual(@as(usize, 42), partial.placeholder_count);
     try std.testing.expectEqual(@as(usize, 42), partial.unmatched_cells);
 
+    // Arbitrary border pixels, including playback raster effects, must
+    // not affect recognition of the unchanged text grid.
+    for (0..frame_height) |y| {
+        for (0..frame_width) |x| {
+            if (y >= top and y < bottom and x >= left and x < right) {
+                continue;
+            }
+            const shade: u8 = @intCast((x + y) % 251);
+            pixels[y * frame.pitch + x * 4] = shade;
+        }
+    }
+    const raster = try charset.recognize(frame);
+    try std.testing.expectEqualDeep(partial, raster);
+
     // Graphics and unknown cells alone still do not establish readable text.
     for (0..cell) |dy| {
         const offset = (top + dy) * frame.pitch + left * 4;
@@ -435,10 +435,26 @@ test "exact, reverse, cursor, and unknown glyphs from synthetic pixels" {
         error.UnrecognizedTextScreen,
         charset.recognize(frame),
     );
-    pixels[(top - 1) * frame.pitch + left * 4] = 3;
+
+    // A one-pixel shift is not evidence of stock-font text, even though
+    // the frame dimensions are supported and the background is dominant.
+    for (0..64) |bit| {
+        const shift: u6 = @intCast(63 - bit);
+        if ((synthetic_a >> shift) & 1 == 0) continue;
+        const offset = (top + bit / cell) * frame.pitch +
+            (left + 1 + bit % cell) * 4;
+        pixels[offset] = 1;
+    }
+    try std.testing.expectError(
+        error.UnrecognizedTextScreen,
+        charset.recognize(frame),
+    );
+
+    var unsupported = frame;
+    unsupported.width -= 1;
     try std.testing.expectError(
         error.UnsupportedTextFrame,
-        charset.recognize(frame),
+        charset.recognize(unsupported),
     );
     try std.testing.expectError(
         error.InvalidTextCharset,

@@ -172,15 +172,16 @@ See [symbol mapping and compatibility](text-symbols.md). The usual response
 recognition-quality counters are not part of the response.
 
 The worker matches 8×8 tiles from the default 384×272 bordered PAL frame
-against both stock font banks. It finds the background by pixel frequency,
-allows a different ink color per cell, and recognizes reversed glyphs. A
-blinking block cursor reads as a space. Unmatched or ambiguous cells are
+against both stock font banks. Pixels outside the text grid are ignored,
+so border raster effects do not affect recognition. It finds the background
+by pixel frequency, allows a different ink color per cell, and recognizes
+reversed glyphs. A blinking block cursor reads as a space. Unmatched or ambiguous cells are
 `~`. Recognized graphics use standard Unicode symbols where unambiguous.
 There is no ceiling on unreadable cells: preserve any confidently readable
 text and leave holes where recognition failed. The unmatched-cell count is an internal
 diagnostic; no quality counters are sent to the model.
 
-Blank screens, unsupported geometry/borders, a failed background check, or
+Blank screens, unsupported geometry, a failed background check, or
 no confidently readable text still return an error. This is pixel
 recognition, not a VIC-II mode check: sprites, custom fonts, split screens,
 and bitmap graphics can obscure text or look like it. Request an image
