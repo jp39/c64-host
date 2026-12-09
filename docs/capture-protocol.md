@@ -12,19 +12,29 @@ operator/extension-only `commentary` operation:
 {"version":1,"id":1,"op":"commentary","text":"I will try the other disk."}
 ```
 
-It replaces a latest-value display mailbox with at most 400 UTF-8 bytes.
-Malformed UTF-8 and C0/C1 controls other than newline are rejected. An
-empty string clears the text. Other parameters are rejected. The existing
-1024-byte encoded request limit still applies. Success uses the standard
-response header without media, acknowledging acceptance, not rendering.
-No command ID or native-control receipt is involved.
+It replaces a latest-value display mailbox with at most 8192 UTF-8 bytes
+of Markdown. Optional `model` is a single-line UTF-8 model identifier of at
+most 128 bytes; optional `reply` is an unsigned 64-bit reply identifier.
+Successive snapshots of the same nonzero reply preserve page timing; a
+new identifier restarts at page one. Omitted/zero identifiers restart on
+each snapshot, for simple operator clients. Without a model, the heading
+is `MODEL`. An empty text clears the card.
+
+Malformed UTF-8 and C0/C1 controls other than newline are rejected. Model
+labels cannot contain newline. Other parameters are rejected. Commentary
+allows a 65536-byte encoded request including LF; all other operations
+retain their 1024-byte limit. Success uses the standard response header
+without media, acknowledging acceptance, not rendering. No command ID or
+native-control receipt is involved.
 
 The worker copies text into owned bounded storage. The emulation thread
 takes it without waiting for a worker lock and draws it only in the SDL
 overlay. It never writes to C64 memory, frame history, captured pixels,
 or input state. Updates can supersede earlier unrendered values. Each
-accepted snapshot refreshes the six-second hold and three-second fade;
-clients must not send heartbeat snapshots or repeat unchanged deltas.
+accepted snapshot refreshes the final hold, not the current reading page.
+Pages advance from the beginning with six seconds per page; the final page
+holds for six seconds after appearance or the last update, then fades over
+three seconds. Clients must not send heartbeats or repeat unchanged deltas.
 
 Without the startup flag, requests return `CommentaryDisabled`. Missing
 text returns `MissingText`, excess text `CommentaryTooLong`, and invalid
@@ -185,7 +195,10 @@ the server closes it afterward. Clients must reconnect for each observation.
 The socket path's parent directory must already exist.
 
 Send a UTF-8 JSON object terminated by LF. The complete request including LF
-must fit within 1024 bytes. Fragments can arrive in separate socket writes.
+must fit within 1024 bytes, except display-only commentary (65536 bytes).
+The framing buffer is bounded at 65536 bytes; other operations are checked
+against their original limit after parsing. Fragments can arrive in
+separate socket writes.
 Unknown fields, duplicate fields, invalid types, and unknown operations are
 rejected. Only the first line is processed; pipelining is not supported.
 

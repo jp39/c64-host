@@ -209,7 +209,7 @@ components that also need review.
 >    misrepresented as being the original software.
 > 3. This notice may not be removed or altered from any source distribution.
 
-## Optional Cairo renderer and system fonts
+## Optional Markdown renderer and system fonts
 
 Source: https://www.cairographics.org/
 
@@ -222,7 +222,16 @@ If redistributing the runtime or its dependencies, preserve their notices
 and satisfy the selected license's distribution obligations. Dynamic
 loading does not remove those obligations.
 
-The renderer selects an installed sans-serif font through Cairo. Font
+The renderer also dynamically loads PangoCairo (`libpangocairo-1.0.so.0`)
+for styled text layout and MD4C (`libmd4c.so.0`) for Markdown parsing.
+Pango is LGPL-2.0-or-later; its GLib dependencies retain their own licenses.
+MD4C is MIT-licensed. The adapters use their public C ABIs; no library
+implementation is copied or bundled. When distributing these runtimes,
+include their licenses and notices and meet applicable source obligations.
+
+Sources: https://pango.gnome.org/ and https://github.com/mity/md4c
+
+The renderer selects an installed monospace font through Pango. Font
 licenses remain separate; no system font is bundled or relicensed under
 the project's MIT license.
 
