@@ -89,8 +89,10 @@ def exercise(process, socket, commentary):
     # Public captions are opt-in and never contaminate machine captures.
     if commentary:
         before, _, _ = request(socket, "observe", audio_ms=0)
-        caption = "Hello spectator: caf\u00e9"
-        reply, image, sound = request(socket, "commentary", text=caption)
+        caption = ("# Hello spectator\n\n**Bold** and *italic*: caf\u00e9\n"
+                   "- `LOAD` & <literal>\n\n" + "Long reply. " * 400)
+        reply, image, sound = request(socket, "commentary", text=caption,
+                                      model="test-model", reply=1)
         assert reply["ok"] and image == b"" and sound == b""
         time.sleep(0.1)
         after, _, _ = request(socket, "observe", audio_ms=0)
@@ -100,7 +102,11 @@ def exercise(process, socket, commentary):
         assert unchanged == ready["screen_text"]["rows"]
 
         for parameters, expected in [
-            ({"text": "x" * 401}, "CommentaryTooLong"),
+            ({"text": "x" * 8193}, "CommentaryTooLong"),
+            ({"text": "ok", "model": "x" * 129},
+             "InvalidCommentaryModel"),
+            ({"text": "ok", "model": "bad\nlabel"},
+             "InvalidCommentaryModel"),
             ({"text": "\u001b"}, "InvalidCommentary"),
             ({"text": "ok", "duration_ms": 1}, "InvalidFields"),
             ({}, "MissingText"),

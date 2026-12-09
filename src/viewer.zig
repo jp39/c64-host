@@ -301,7 +301,11 @@ pub const Viewer = struct {
     }
 
     pub fn enableCommentary(self: *Viewer) !void {
-        self.overlay = try Overlay.init();
+        self.overlay = Overlay.init() catch |err| {
+            std.log.err("--commentary requires Cairo, PangoCairo, " ++
+                "MD4C runtimes and an installed monospace font", .{});
+            return err;
+        };
     }
 
     fn drawCommentary(self: *Viewer) !void {

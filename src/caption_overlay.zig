@@ -2,29 +2,15 @@ const std = @import("std");
 const c = @import("c.zig").c;
 const dynamic = @import("dynamic.zig");
 const commentary = @import("commentary.zig");
+const Markdown = @import("markdown.zig");
+const Layout = @import("caption_layout.zig");
 const endian = @import("builtin").cpu.arch.endian();
 
 // Cairo's stable C ABI. Opaque handles avoid requiring development headers;
 // only --commentary loads the optional system runtime and its system fonts.
-const CString = [*:0]const u8;
 const Surface = opaque {};
 const Context = opaque {};
-const Extents = extern struct {
-    x_bearing: f64,
-    y_bearing: f64,
-    width: f64,
-    height: f64,
-    x_advance: f64,
-    y_advance: f64,
-};
 const SurfaceCreate = *const fn (c_int, c_int, c_int) callconv(.c) *Surface;
-const SelectFont = *const fn (
-    *Context,
-    CString,
-    c_int,
-    c_int,
-) callconv(.c) void;
-const MeasureText = *const fn (*Context, CString, *Extents) callconv(.c) void;
 const SourceRgba = *const fn (*Context, f64, f64, f64, f64) callconv(.c) void;
 
 const Api = struct {
@@ -38,13 +24,19 @@ const Api = struct {
     cairo_create: *const fn (*Surface) callconv(.c) *Context,
     cairo_destroy: *const fn (*Context) callconv(.c) void,
     cairo_status: *const fn (*Context) callconv(.c) c_int,
-    cairo_select_font_face: SelectFont,
-    cairo_set_font_size: *const fn (*Context, f64) callconv(.c) void,
-    cairo_text_extents: MeasureText,
-    cairo_show_text: *const fn (*Context, [*:0]const u8) callconv(.c) void,
     cairo_move_to: *const fn (*Context, f64, f64) callconv(.c) void,
     cairo_set_source_rgba: SourceRgba,
     cairo_arc: *const fn (*Context, f64, f64, f64, f64, f64) callconv(.c) void,
+    cairo_rectangle: *const fn (
+        *Context,
+        f64,
+        f64,
+        f64,
+        f64,
+    ) callconv(.c) void,
+    cairo_clip: *const fn (*Context) callconv(.c) void,
+    cairo_save: *const fn (*Context) callconv(.c) void,
+    cairo_restore: *const fn (*Context) callconv(.c) void,
     cairo_new_sub_path: *const fn (*Context) callconv(.c) void,
     cairo_close_path: *const fn (*Context) callconv(.c) void,
     cairo_fill_preserve: *const fn (*Context) callconv(.c) void,
@@ -55,14 +47,6 @@ const Api = struct {
 const Painter = struct {
     api: *const Api,
     context: *Context,
-
-    pub fn width(self: Painter, text: []const u8) f64 {
-        var buffer: [commentary.capacity + 1:0]u8 = @splat(0);
-        @memcpy(buffer[0..text.len], text);
-        var extents: Extents = undefined;
-        self.api.cairo_text_extents(self.context, &buffer, &extents);
-        return extents.x_advance;
-    }
 
     fn rounded(self: Painter, width_px: f64, height_px: f64) void {
         const api = self.api;
@@ -84,20 +68,26 @@ const Painter = struct {
 
 pub const Overlay = struct {
     api: Api,
+    markdown: Markdown.Api,
+    layout: Layout.Api,
+    page: usize = 0,
     texture: ?*c.SDL_Texture = null,
     width: c_int = 0,
     height: c_int = 0,
 
     pub fn init() !Overlay {
-        return .{ .api = dynamic.open(Api, "libcairo.so.2") catch |err| {
-            std.log.err("--commentary requires the Cairo runtime " ++
-                "(libcairo.so.2) and a system sans-serif font", .{});
-            return err;
-        } };
+        var api = try dynamic.open(Api, "libcairo.so.2");
+        errdefer api.library.close();
+        var markdown = try Markdown.Api.init();
+        errdefer markdown.library.close();
+        const layout = try Layout.Api.init();
+        return .{ .api = api, .markdown = markdown, .layout = layout };
     }
 
     pub fn deinit(self: *Overlay, sdl: anytype) void {
         if (self.texture) |texture| sdl.SDL_DestroyTexture(texture);
+        self.layout.library.close();
+        self.markdown.library.close();
         self.api.library.close();
     }
 
@@ -111,14 +101,17 @@ pub const Overlay = struct {
         now: u64,
         viewport: c.SDL_Rect,
     ) !void {
-        const alpha = caption.alpha(now);
-        if (alpha == 0 or viewport.w < 240 or viewport.h < 200) return;
+        if (caption.text.len == 0 or
+            viewport.w < 240 or viewport.h < 200) return;
         const width = @min(720, viewport.w - 40);
-        if (caption.dirty or self.width != width) {
-            try self.rasterize(sdl, renderer, caption.text, width);
+        if (caption.dirty or self.width != width or
+            self.page != caption.page(now))
+        {
+            try self.rasterize(sdl, renderer, caption, now, width);
             caption.dirty = false;
         }
-        if (self.texture == null) return;
+        const alpha = caption.alpha(now);
+        if (alpha == 0 or self.texture == null) return;
         const target: c.SDL_Rect = .{
             .x = viewport.x + @divTrunc(viewport.w - self.width, 2),
             .y = viewport.y + viewport.h - self.height - 20,
@@ -136,12 +129,13 @@ pub const Overlay = struct {
         self: *Overlay,
         sdl: anytype,
         renderer: ?*c.SDL_Renderer,
-        text: commentary.Text,
+        caption: *commentary.Caption,
+        now: u64,
         width: c_int,
     ) !void {
-        // 4 lines plus a small speaker label and padding, independent of
-        // emulated resolution. Render at window pixels for smooth fonts.
-        const height = 48 + commentary.max_lines * 27;
+        // Four measured lines, plus the model label and padding. Rasterize
+        // only the current page; Pango lays out the complete bounded reply.
+        const height = 180;
         const api = &self.api;
         const surface = api.cairo_image_surface_create(0, width, height);
         defer api.cairo_surface_destroy(surface);
@@ -151,10 +145,16 @@ pub const Overlay = struct {
         const ctx = api.cairo_create(surface);
         defer api.cairo_destroy(ctx);
         const painter: Painter = .{ .api = api, .context = ctx };
-        api.cairo_select_font_face(ctx, "sans-serif", 0, 0);
-        api.cairo_set_font_size(ctx, 19);
-        const lines = commentary.wrap(text, @floatFromInt(width - 40), painter);
-        const card_height: c_int = @intCast(48 + lines.count * 27);
+        const markup = try self.markdown.render(caption.text.slice());
+        const layout = self.layout.create(ctx, width - 40);
+        defer self.layout.g_object_unref(layout);
+        self.layout.pango_layout_set_markup(layout, markup.slice(), -1);
+        const pages = self.layout.paginate(layout);
+        caption.pages = pages.count;
+        self.page = caption.page(now);
+        const page = pages.items[self.page];
+        const body_height = @min(height - 48, page.bottom - page.top);
+        const card_height: c_int = 48 + body_height;
 
         painter.rounded(@floatFromInt(width), @floatFromInt(card_height));
         api.cairo_set_source_rgba(ctx, 0.045, 0.055, 0.085, 0.72);
@@ -163,16 +163,32 @@ pub const Overlay = struct {
         api.cairo_set_source_rgba(ctx, 0.8, 0.84, 0.96, 0.28);
         api.cairo_stroke(ctx);
 
-        api.cairo_set_font_size(ctx, 11);
+        const label = self.layout.create(ctx, width - 40);
+        defer self.layout.g_object_unref(label);
+        self.layout.font(label, 11);
+        self.layout.pango_layout_set_ellipsize(label, 3);
+        const model = std.mem.sliceTo(&caption.text.model, 0);
+        self.layout.pango_layout_set_text(label, if (model.len == 0)
+            "MODEL"
+        else
+            model, -1);
         api.cairo_set_source_rgba(ctx, 0.69, 0.75, 0.96, 1);
-        api.cairo_move_to(ctx, 20, 26);
-        api.cairo_show_text(ctx, "RESIDENT");
-        api.cairo_set_font_size(ctx, 19);
+        api.cairo_move_to(ctx, 20, 12);
+        self.layout.pango_cairo_show_layout(ctx, label);
+
+        api.cairo_save(ctx);
+        api.cairo_rectangle(
+            ctx,
+            20,
+            36,
+            @floatFromInt(width - 40),
+            @floatFromInt(body_height),
+        );
+        api.cairo_clip(ctx);
         api.cairo_set_source_rgba(ctx, 0.96, 0.97, 1, 1);
-        for (0..lines.count) |row| {
-            api.cairo_move_to(ctx, 20, @floatFromInt(54 + row * 27));
-            api.cairo_show_text(ctx, lines.get(row));
-        }
+        api.cairo_move_to(ctx, 20, @floatFromInt(36 - page.top));
+        self.layout.pango_cairo_show_layout(ctx, layout);
+        api.cairo_restore(ctx);
         if (api.cairo_status(ctx) != 0) return error.CommentaryRasterFailed;
         api.cairo_surface_flush(surface);
         const pixels = api.cairo_image_surface_get_data(surface);
@@ -214,3 +230,38 @@ pub const Overlay = struct {
         self.height = card_height;
     }
 };
+
+test "Pango styles and pagination preserve the beginning and all lines" {
+    var overlay = Overlay.init() catch |err| switch (err) {
+        error.FileNotFound => return error.SkipZigTest,
+        else => return err,
+    };
+    defer overlay.layout.library.close();
+    defer overlay.markdown.library.close();
+    defer overlay.api.library.close();
+
+    const surface = overlay.api.cairo_image_surface_create(0, 240, 180);
+    defer overlay.api.cairo_surface_destroy(surface);
+    const ctx = overlay.api.cairo_create(surface);
+    defer overlay.api.cairo_destroy(ctx);
+    const layout = overlay.layout.create(ctx, 200);
+    defer overlay.layout.g_object_unref(layout);
+    const markup = try overlay.markdown.render(
+        "**first**\n\nsecond\n\nthird\n\nfourth\n\nfifth",
+    );
+    overlay.layout.pango_layout_set_markup(layout, markup.slice(), -1);
+
+    try std.testing.expectEqualStrings(
+        "first\nsecond\nthird\nfourth\nfifth",
+        std.mem.span(overlay.layout.pango_layout_get_text(layout)),
+    );
+    const pages = overlay.layout.paginate(layout);
+    try std.testing.expectEqual(@as(usize, 2), pages.count);
+    try std.testing.expectEqual(@as(c_int, 0), pages.items[0].top);
+    try std.testing.expect(pages.items[0].bottom <= pages.items[1].top);
+
+    // Exercise drawing as well as layout; no SDL window or core is needed.
+    overlay.api.cairo_move_to(ctx, 0, 0);
+    overlay.layout.pango_cairo_show_layout(ctx, layout);
+    try std.testing.expectEqual(@as(c_int, 0), overlay.api.cairo_status(ctx));
+}

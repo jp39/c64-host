@@ -371,7 +371,7 @@ pub const Server = struct {
 
     fn serve(self: *Server, fd: posix.socket_t) !void {
         var timer = try std.time.Timer.start();
-        var buffer: [1024]u8 = undefined;
+        var buffer: [commentary.request_capacity]u8 = undefined;
         const input = self.readRequest(fd, &buffer, &timer) catch |err| {
             return self.fail(fd, null, err, &timer);
         };
@@ -388,6 +388,11 @@ pub const Server = struct {
         request.validate() catch |err| {
             return self.fail(fd, request.id, err, &timer);
         };
+        // Only display text gets the larger envelope. Keep native controls
+        // at their original bound, even though the read buffer is shared.
+        if (request.op != .commentary and input.len + 1 > 1024) {
+            return self.fail(fd, request.id, error.RequestTooLarge, &timer);
+        }
         switch (request.op) {
             .commentary => {
                 if (!self.commentary_enabled.load(.acquire)) {
@@ -400,7 +405,11 @@ pub const Server = struct {
                 }
                 const value = request.text orelse
                     return self.fail(fd, request.id, error.MissingText, &timer);
-                const owned = commentary.Text.init(value) catch |err|
+                const owned = commentary.Text.message(
+                    value,
+                    request.model orelse "",
+                    request.reply orelse 0,
+                ) catch |err|
                     return self.fail(fd, request.id, err, &timer);
                 self.commentary.submit(owned);
                 const response: Response = .{ .id = request.id, .ok = true };

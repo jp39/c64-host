@@ -140,7 +140,9 @@ def run(muted):
                  "InvalidHistoryWindow"),
                 (b'{"id":2,"op":"observe","history_ms":1000,"frames":2,'
                  b'"audio_ms":1000}\n', "InvalidHistoryWindow"),
-                (b"x" * 1024, "RequestTooLarge"),
+                (b'{"id":2,"op":"type","text":"' + b"x" * 1024 +
+                 b'"}\n', "RequestTooLarge"),
+                (b"x" * 65536, "RequestTooLarge"),
             ]
             for payload, expected in invalid:
                 with connect(path) as connection:

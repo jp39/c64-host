@@ -38,8 +38,9 @@ def request(socket_path, op, *, request_id=1, **parameters):
         raise ValueError("request_id must be an unsigned 64-bit integer")
     message = dict(parameters, version=1, id=request_id, op=op)
     encoded = json.dumps(message).encode("utf-8") + b"\n"
-    if len(encoded) > 1024:
-        raise ValueError("Request exceeds 1024 bytes including newline")
+    limit = 65536 if op == "commentary" else 1024
+    if len(encoded) > limit:
+        raise ValueError(f"Request exceeds {limit} bytes including newline")
 
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as connection:
         connection.settimeout(4)

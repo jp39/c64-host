@@ -717,6 +717,7 @@ test {
     _ = @import("mechanical_sound.zig");
     _ = @import("png.zig");
     _ = @import("capture.zig");
+    _ = @import("caption_overlay.zig");
     _ = @import("input.zig");
     _ = @import("live.zig");
     _ = @import("disks.zig");
