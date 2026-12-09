@@ -1,0 +1,74 @@
+diff --git a/vice/src/sid/sid.c b/vice/src/sid/sid.c
+index 1b8a0b5..9ae0c0c 100644
+--- a/vice/src/sid/sid.c
++++ b/vice/src/sid/sid.c
+@@ -320,6 +320,8 @@ static void sid_store_chip(uint16_t addr, uint8_t byte, int chipno)
+     sid_store_func(addr, byte, chipno);
+ }
+ 
++#include "../../../retrodep/c64-host-sid.c"
++
+ static int sid_dump_chip(int chipno)
+ {
+     if (sid_dump_func) {
+@@ -336,7 +338,7 @@ uint8_t sid_read(uint16_t addr)
+     if (sid_stereo >= 1
+         && addr >= sid2_address_start
+         && addr < sid2_address_end) {
+-        return sid_read_chip(addr, 1);
++        return sid_read_chip(addr, c64_host_sid_chip(1));
+     }
+ 
+     if (sid_stereo >= 2
+@@ -381,7 +383,7 @@ uint8_t sid_read(uint16_t addr)
+ #define SIDx_READ(sid_nr)                       \
+     uint8_t sid##sid_nr##_read(uint16_t addr)   \
+     {                                           \
+-        return sid_read_chip(addr, sid_nr - 1); \
++        return sid_read_chip(addr, c64_host_sid_chip(sid_nr - 1)); \
+     }
+ 
+ SIDx_READ(2)
+@@ -397,7 +399,7 @@ uint8_t sid_peek(uint16_t addr)
+     if (sid_stereo >= 1
+         && addr >= sid2_address_start
+         && addr < sid2_address_end) {
+-        return sid_peek_chip(addr, 1);
++        return sid_peek_chip(addr, c64_host_sid_chip(1));
+     }
+ 
+     if (sid_stereo >= 2
+@@ -441,7 +443,7 @@ uint8_t sid_peek(uint16_t addr)
+ #define SIDx_PEEK(sid_nr)                       \
+     uint8_t sid##sid_nr##_peek(uint16_t addr)   \
+     {                                           \
+-        return sid_peek_chip(addr, sid_nr - 1); \
++        return sid_peek_chip(addr, c64_host_sid_chip(sid_nr - 1)); \
+     }
+ 
+ SIDx_PEEK(2)
+@@ -457,7 +459,7 @@ void sid_store(uint16_t addr, uint8_t byte)
+     if (sid_stereo >= 1
+         && addr >= sid2_address_start
+         && addr < sid2_address_end) {
+-        sid_store_chip(addr, byte, 1);
++        c64_host_sid_store(addr, byte, 1);
+         return;
+     }
+     if (sid_stereo >= 2
+@@ -495,13 +497,13 @@ void sid_store(uint16_t addr, uint8_t byte)
+         && addr < sid8_address_end) {
+         sid_store_chip(addr, byte, 7);
+     }
+-    sid_store_chip(addr, byte, 0);
++    c64_host_sid_store(addr, byte, 0);
+ }
+ 
+ #define SIDx_STORE(sid_nr)                                \
+     void sid##sid_nr##_store(uint16_t addr, uint8_t byte) \
+     {                                                     \
+-        sid_store_chip(addr, byte, sid_nr - 1);           \
++        c64_host_sid_store(addr, byte, sid_nr - 1);           \
+     }
+ 
+ SIDx_STORE(2)

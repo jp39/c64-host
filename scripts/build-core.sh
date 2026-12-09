@@ -37,6 +37,15 @@ elif ! git -C "$source_dir" apply --reverse --check "$patch_file"; then
     exit 1
 fi
 
+patch_file="$PWD/patches/vice-host-sid.patch"
+if git -C "$source_dir" apply --check "$patch_file" 2>/dev/null; then
+    git -C "$source_dir" apply "$patch_file"
+elif ! git -C "$source_dir" apply --reverse --check "$patch_file"; then
+    echo "VICE SID patch conflicts with local changes" >&2
+    exit 1
+fi
+
+cp src/vice_sid.c "$source_dir/retrodep/c64-host-sid.c"
 bash scripts/build-sd2iec.sh
 cp native/sd2iec/vice-adapter.c "$source_dir/retrodep/c64-host-sd2iec.c"
 cp src/vice_modem.c "$source_dir/retrodep/c64-host-modem.c"
@@ -60,3 +69,5 @@ sha256sum patches/vice-host-sd2iec.patch native/sd2iec/vice-adapter.c \
 printf '%s\n' "$revision" > assets/cores/source-revision.txt
 sha256sum patches/vice-host-modem.patch src/vice_modem.c \
     > assets/cores/host-modem-sources.sha256
+sha256sum patches/vice-host-sid.patch src/vice_sid.c \
+    > assets/cores/host-sid-sources.sha256

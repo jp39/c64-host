@@ -56,6 +56,13 @@ const Driver = struct {
         try self.core.selectDrive(device);
     }
 
+    pub fn setSidMode(
+        self: *Driver,
+        mode: @import("protocol.zig").SidMode,
+    ) !void {
+        try self.core.setSidMode(mode);
+    }
+
     pub fn reset(self: *Driver) !void {
         try self.core.reset();
     }

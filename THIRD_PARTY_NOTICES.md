@@ -45,6 +45,14 @@ terms; project-owned adapter code is MIT-licensed. Distributed patched cores
 must satisfy VICE's GPL obligations, including the patch and adapter sources.
 The local core build records their hashes beside the upstream revision.
 
+The local `patches/vice-host-sid.patch` routes SID register accesses
+through the project-owned MIT adapter `src/vice_sid.c`. It supplies the
+MIRROR/DUAL switch without copying VICE implementation code into the host.
+Patch context retains upstream GPL terms, and distributed patched cores
+must include the corresponding patch and adapter sources under applicable
+GPL obligations. The build records their hashes in
+`assets/cores/host-sid-sources.sha256`.
+
 ### Machine assets
 
 VICE's README identifies Commodore machine ROMs as separately copyrighted.

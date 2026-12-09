@@ -1,5 +1,7 @@
 const std = @import("std");
 
+pub const SidMode = enum { mirror, dual };
+
 pub const Op = enum {
     observe,
     listen,
@@ -14,6 +16,7 @@ pub const Op = enum {
     joystick,
     insert_disk,
     select_drive,
+    set_sid_mode,
     label_disk,
     eject_disk,
     reset,
@@ -41,6 +44,7 @@ pub const Request = struct {
     readonly: ?bool = null,
     label: ?[]const u8 = null,
     drive: ?@import("sdcard.zig").Device = null,
+    mode: ?SidMode = null,
 
     pub fn audioMs(self: Request) !u32 {
         if (self.version != 1) return error.UnsupportedVersion;
@@ -75,6 +79,7 @@ pub const Request = struct {
             "readonly",
             "label",
             "drive",
+            "mode",
         };
         const allowed: []const []const u8 = switch (self.op) {
             .observe => &.{ "audio_ms", "history_ms", "frames", "audio" },
@@ -93,6 +98,7 @@ pub const Request = struct {
             .insert_disk => &.{ "command_id", "disk_id", "readonly" },
             .label_disk => &.{ "command_id", "disk_id", "label" },
             .select_drive => &.{ "command_id", "drive" },
+            .set_sid_mode => &.{ "command_id", "mode" },
         };
         if (self.history_ms != null or self.frames != null or
             self.audio != null)

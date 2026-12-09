@@ -9,6 +9,7 @@ pub const Kind = enum {
     joystick,
     insert_disk,
     select_drive,
+    set_sid_mode,
     label_disk,
     eject_disk,
     reset,
@@ -28,6 +29,7 @@ pub const Command = struct {
     disk: usize = 0,
     readonly: bool = false,
     drive: @import("sdcard.zig").Device = .@"1541",
+    sid_mode: @import("protocol.zig").SidMode = .mirror,
     label: [@import("disks.zig").max_label]u8 = @splat(0),
     label_len: usize = 0,
 
@@ -38,6 +40,7 @@ pub const Command = struct {
             .joystick => .joystick,
             .insert_disk => .insert_disk,
             .select_drive => .select_drive,
+            .set_sid_mode => .set_sid_mode,
             .label_disk => .label_disk,
             .eject_disk => .eject_disk,
             .reset => .reset,
@@ -99,6 +102,10 @@ pub const Command = struct {
             },
             .select_drive => {
                 result.drive = request.drive orelse return error.MissingDrive;
+            },
+            .set_sid_mode => {
+                result.sid_mode = request.mode orelse
+                    return error.MissingSidMode;
             },
             .label_disk => {
                 const id = request.disk_id orelse return error.MissingDiskId;
@@ -423,4 +430,27 @@ test "seeded typing preserves scans and sounds only on resulting edges" {
     try input.tick(2 * std.time.ns_per_s, &driver);
     try std.testing.expect(!input.typing);
     try std.testing.expectEqual(@as([512]bool, @splat(false)), driver.keys);
+}
+
+test "SID commands require a mode and reject unrelated fields" {
+    var catalog = try Catalog.init(std.testing.allocator, null, null);
+    defer catalog.deinit();
+    var request: Request = .{ .id = 1, .op = .set_sid_mode };
+
+    try request.validate();
+    try std.testing.expectError(
+        error.MissingSidMode,
+        Command.prepare(request, &catalog),
+    );
+
+    request.mode = .dual;
+    const command = try Command.prepare(request, &catalog);
+    try std.testing.expectEqual(.set_sid_mode, command.kind);
+    try std.testing.expectEqual(.dual, command.sid_mode);
+
+    request.text = "ignored?";
+    try std.testing.expectError(error.InvalidFields, request.validate());
+
+    request = .{ .id = 2, .op = .status, .mode = .mirror };
+    try std.testing.expectError(error.InvalidFields, request.validate());
 }

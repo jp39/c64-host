@@ -40,6 +40,7 @@ const Api = struct {
     retro_set_controller_port_device: SetPort,
     retro_run: @TypeOf(&c.retro_run),
     retro_reset: @TypeOf(&c.retro_reset),
+    retro_c64_host_sid_mode: *const fn (c_int) callconv(.c) c_int,
 };
 
 // Libretro callbacks have no user-data pointer. Allow one core per process,
@@ -128,6 +129,8 @@ pub const Core = struct {
         self.api.retro_set_audio_sample_batch(audioBatchCallback);
         self.api.retro_set_input_poll(inputPollCallback);
         self.api.retro_set_input_state(inputStateCallback);
+        // Explicitly initialize the switch for each host session.
+        try self.setSidMode(.mirror);
         self.api.retro_init();
         self.initialized = true;
         if (self.firmware == .jiffydos and
@@ -152,6 +155,16 @@ pub const Core = struct {
         }
         self.api.retro_get_system_av_info(&self.av);
         if (self.failed) |err| return err;
+    }
+
+    pub fn setSidMode(
+        self: *Core,
+        mode: @import("protocol.zig").SidMode,
+    ) !void {
+        const dual: c_int = if (mode == .dual) 1 else 0;
+        if (self.api.retro_c64_host_sid_mode(dual) != 0) {
+            return error.SidModeFailed;
+        }
     }
 
     pub fn attachSd2iec(
@@ -448,6 +461,7 @@ pub const Core = struct {
         }
         const values = .{
             .{ "vice_read_vicerc", "disabled" },
+            .{ "vice_sid_extra", "0xd420" },
             .{ "vice_drive_true_emulation", "enabled" },
             .{ "vice_autostart", "disabled" },
             .{ "vice_autoloadwarp", "disabled" },

@@ -145,5 +145,8 @@ class Controller:
     def select_drive(self, drive):
         return self.command("select_drive", drive=drive)
 
+    def set_sid_mode(self, mode):
+        return self.command("set_sid_mode", mode=mode)
+
     def reset(self):
         return self.command("reset")

@@ -13,6 +13,8 @@ pub const State = struct {
     now_ns: u64 = 0,
     epoch: u64 = 0,
     typing: bool = false,
+    sid_mode: @import("protocol.zig").SidMode = .mirror,
+    sid2_address: u16 = 0xd420,
     drive: @import("sdcard.zig").Device = .@"1541",
     sd2iec_available: bool = false,
     inserted_disk_id: ?[]const u8 = null,
@@ -178,6 +180,15 @@ pub const Controller = struct {
                 command.label[0..command.label_len],
             );
         }
+        // The SID switch changes routing, not ownership of held input.
+        // No playback guard, register replay, or implicit reset.
+        if (command.kind == .set_sid_mode) {
+            if (self.state.sid_mode != command.sid_mode) {
+                try driver.setSidMode(command.sid_mode);
+                self.state.sid_mode = command.sid_mode;
+            }
+            return;
+        }
         if (!self.owns_controls) {
             try script.cancelControls(driver);
             self.owns_controls = true;
@@ -213,7 +224,7 @@ pub const Controller = struct {
                 self.state.inserted_disk_id =
                     self.media_ids[@intFromEnum(command.drive)];
             },
-            .label_disk => unreachable,
+            .label_disk, .set_sid_mode => unreachable,
             .eject_disk => {
                 try driver.ejectDisk();
                 self.state.inserted_disk_id = null;
@@ -243,6 +254,9 @@ const FakeDriver = struct {
     fail_reset: bool = false,
     fail_select: bool = false,
     selections: usize = 0,
+    sid_mode: @import("protocol.zig").SidMode = .mirror,
+    sid_switches: usize = 0,
+
     pub fn setKeys(self: *FakeDriver, keys: [512]bool) !void {
         self.keys = keys;
     }
@@ -257,6 +271,13 @@ const FakeDriver = struct {
     ) !void {
         self.selections += 1;
         if (self.fail_select) return error.DriveSwitchUncertain;
+    }
+    pub fn setSidMode(
+        self: *FakeDriver,
+        mode: @import("protocol.zig").SidMode,
+    ) !void {
+        self.sid_mode = mode;
+        self.sid_switches += 1;
     }
     pub fn reset(self: *FakeDriver) !void {
         if (self.fail_reset) return error.ResetFailed;
@@ -420,4 +441,53 @@ test "bounded queue, receipts, and idempotent command IDs" {
         error.CommandQueueFull,
         controller.submit("ffffffffffffffffffffffffffffffff", command),
     );
+}
+
+test "SID switch preserves input ownership, typing, and reset intent" {
+    var catalog = try Catalog.init(std.testing.allocator, null, null);
+    defer catalog.deinit();
+    var controller: Controller = .{ .catalog = &catalog };
+    var driver: FakeDriver = .{};
+    var script: FakeScript = .{};
+
+    // A switch never cancels a script or takes over its held input.
+    driver.keys['a'] = true;
+    const dual: Command = .{ .kind = .set_sid_mode, .sid_mode = .dual };
+    _ = try controller.submit("11111111111111111111111111111111", dual);
+    try controller.service(&script, &driver, 0);
+
+    try std.testing.expect(!script.cancelled and !controller.owns_controls);
+    try std.testing.expect(driver.keys['a']);
+    try std.testing.expectEqual(.dual, controller.status().sid_mode);
+    try std.testing.expectEqual(.dual, driver.sid_mode);
+
+    // Re-selecting DUAL is idempotent, including with a fresh command ID.
+    _ = try controller.submit("22222222222222222222222222222222", dual);
+    try controller.service(&script, &driver, 1);
+    try std.testing.expectEqual(@as(usize, 1), driver.sid_switches);
+
+    // Switching while live typing is active does not clear it or reset.
+    controller.owns_controls = true;
+    controller.input.typing = true;
+    controller.input.text_len = 1;
+    controller.input.next_ns = 100;
+    _ = try controller.submit("33333333333333333333333333333333", .{
+        .kind = .set_sid_mode,
+        .sid_mode = .mirror,
+    });
+    try controller.service(&script, &driver, 2);
+
+    try std.testing.expect(controller.status().typing);
+    try std.testing.expectEqual(.mirror, driver.sid_mode);
+    try std.testing.expectEqual(@as(usize, 0), driver.resets);
+
+    _ = try controller.submit("44444444444444444444444444444444", dual);
+    try controller.service(&script, &driver, 3);
+    _ = try controller.submit("55555555555555555555555555555555", .{
+        .kind = .reset,
+    });
+    try controller.service(&script, &driver, 4);
+
+    try std.testing.expectEqual(.dual, controller.status().sid_mode);
+    try std.testing.expectEqual(.dual, driver.sid_mode);
 }
