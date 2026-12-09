@@ -45,6 +45,12 @@ its resume command. There is no runtime decoration toggle.
 
 ## SD cards and SID playback
 
+Two SIDs are always installed. The model's `set_sid_mode` tool selects
+MIRROR (default, both chips follow normal SID writes) or DUAL (independent
+SID 2 at $D420). SID 1 is left, SID 2 right. Use DUAL with compatible
+six-voice music or SID-Wizard's 2SID build. See the
+[SID switch guide](docs/live-controls.md#mirror--dual-sid-switch).
+
 Add read-only FAT `.img` cards alongside D64s in
 `assets/disks/software/`. The resident can choose a card from
 `list_disks`, select SD2IEC with `select_drive`, and use `insert_disk`

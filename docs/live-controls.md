@@ -49,6 +49,44 @@ always write-protected and never automatically formatted. See the
 [SD2IEC guide](../native/sd2iec/README.md) for builds, limits, and provisioning
 the complete SIDPLAY64 music card.
 
+## MIRROR / DUAL SID switch
+
+Two same-model SIDs stay installed, with SID 1 on the left and SID 2 on
+the right. Power-on defaults to MIRROR; C64 reset preserves the switch.
+Use `set_sid_mode(mode="mirror")` or `set_sid_mode(mode="dual")` in the
+Python SDK, or the model's `set_sid_mode` tool. Status reports `sid_mode`
+and `sid2_address` (54304, hexadecimal $D420).
+
+| CPU access | MIRROR | DUAL |
+| --- | --- | --- |
+| Write $D400-$D41F | Both chips | SID 1 |
+| Write $D420-$D43F | Both chips (stock SID alias) | SID 2 |
+| Write other SID aliases through $D7FF | Both chips | SID 1 |
+| Read $D400-$D41F | SID 1 | SID 1 |
+| Read $D420-$D43F | SID 1 | SID 2 |
+
+The switch changes future register routing only. It never copies register
+state, resets a chip, changes audio wiring, or takes over keyboard/joystick
+input. Both modes use stereo PCM; mirrored music may be effectively mono.
+Switching during playback is allowed without a hard block. Prefer stopping,
+switching, and restarting: clicks and temporarily inconsistent voices are
+possible, and oscillators/envelopes need not immediately match afterward.
+
+For six-voice music, use DUAL and configure software for SID 2 at $D420.
+SID-Wizard's dedicated `sid-wizard-2sid` editor and `sid-maker-2sid`
+exporter support this address. The normal three-voice editor does not gain
+voices from the switch. Existing multi-SID tunes at other addresses need
+player relocation support; three-SID tunes exceed the installed hardware.
+
+Build the patched core with `./scripts/build-core.sh` before using the
+updated host; an older core without the SID adapter is rejected at load.
+The narrow adapter is project-owned MIT code; the VICE routing patch and
+combined core remain subject to VICE's separate GPL terms.
+
+Run `python3 scripts/test-sid-switch.py` after building the host and core
+for disposable-host checks of aliases, reads, channel routing, mid-tone
+transitions, and reset persistence. No existing disks are used or changed.
+
 ## Controller SDK
 
 The optional SDK uses only the Python 3 standard library:
@@ -155,6 +193,7 @@ Every operation below also requires `id` and `command_id`:
 | `joystick` | `port`, `buttons`, `duration_ms` | Hold controls on port 1 or 2. |
 | `insert_disk` | `disk_id`, optional `readonly` | Insert matching media. |
 | `select_drive` | `drive` | Select `1541` or `sd2iec` at device 8. |
+| `set_sid_mode` | `mode` | Select `mirror` or `dual`; no playback block. |
 | `label_disk` | `disk_id`, `label` | Change a storage box sticker; empty clears. |
 | `eject_disk` | None | Eject the selected drive's media. |
 | `reset` | None | Reset the emulated computer, not the host process. |
@@ -188,7 +227,8 @@ after its deadline. It does not send signals to PIDs from the socket.
   buffer that can change during socket transmission.
 - `command_status`: requires `command_id`; returns the retained receipt.
 - `status`: returns `state` with `now_ns`, `epoch`, `typing`, `drive`,
-  `sd2iec_available`, and `inserted_disk_id` (the selected drive's media).
+  `sd2iec_available`, `inserted_disk_id` (the selected drive's media),
+  `sid_mode` (`mirror` or `dual`), and `sid2_address` (54304).
   This is host controller state, not emulator memory.
   The response also includes the native `host_pid` and `firmware`
   (`stock` or `jiffydos`) outside `state`. Older hosts may omit firmware.
@@ -309,8 +349,8 @@ A hung C64 program can be reset. A core stuck inside `retro_run` cannot
 process a queued reset; that needs operator-level host recovery or a future
 watchdog. No model-facing host-restart or arbitrary-path API is exposed.
 
-Box labelling does not take over physical controls. On the first other
-live mutation, pending scenario input and disk actions are
+Box labelling and SID switching do not take over physical controls. On the
+first other live mutation, pending scenario input and disk actions are
 canceled and controls are released. Operator snapshots and timed quit remain.
 Already-running C64 programs and inserted media are not implicitly stopped.
 Subsequent live commands run FIFO; a reset does not discard commands queued
