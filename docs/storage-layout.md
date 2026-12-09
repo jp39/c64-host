@@ -1,59 +1,42 @@
-# Provisioned assets and mutable host state
+# Host resources and mutable state
 
-Provisioned resources live under the repository's Git-ignored `assets/`.
-Mutable host state lives outside the repository, independently of Pi's
-work directory and conversations.
+## Installation prefix
 
-## Default locations
+The host resolves its own resources relative to its executable, never the
+resident checkout or caller cwd:
 
-| Location | Contents |
+| Prefix-relative path | Purpose |
 | --- | --- |
-| `assets/cores/` | Local native core builds |
-| `assets/system/vice/` | Operator-provisioned licensed ROMs |
-| `assets/disks/software/` | Direct, always-protected software images |
-| `assets/bookshelf/` | Active manual text and optional original PDFs |
-| State `disks/` | Lazily created writable storage images |
-| State `host.sock` | Host control/capture socket |
-| State `hosts/host-*/` | Resident-started host logs, PID, frame, metrics |
-| State `saves/` | Core-managed auxiliary save data, not disk saves |
-| State `migrations/` | Local migration/recovery records |
-| `~/.config/c64-resident/pi/` | Pi config, auth, sessions, and work/ |
+| `bin/c64-host` | Native executable |
+| `lib/c64-host/` | VICE core, paired SD2IEC library, provenance |
+| `libexec/c64-host/tcpser` | Optional owned modem dependency |
+| `share/c64-host/system/vice/` | Licensed ROMs and screen charset |
+| `share/c64-host/sounds/` | Optional recordings and attribution |
 
-The state root defaults to `~/.local/state/c64-resident/`.
-An absolute `XDG_STATE_HOME` replaces `~/.local/state`; unset, empty, or
-relative values fall back to HOME. Native, TypeScript, and Python entry
-points agree. ROMs no longer follow XDG_DATA_HOME: their default system
-directory is repository `assets/system/`. Pi retains its separate
-XDG_CONFIG_HOME-based profile.
+The development prefix is `zig-out/`. Local `assets/system/` and
+`assets/sounds/` are provisioned inputs installed by the Zig build;
+`./scripts/build-core.sh` writes the core pair under the prefix by default.
+Its optional first argument selects a different output directory.
+All dependency sources, build products, ROMs, and sounds remain ignored.
+Do not distribute them merely because the project source is MIT-licensed.
 
-VICE may regenerate `vicerc-dump-C64SC` beside its ROMs. The host does not
-read that diagnostic configuration dump on startup. Retained software
-download archives/provenance from earlier provisioning remain under
-`~/.local/share/c64-resident/downloads/`; they are not active assets.
+Explicit `--core`, `--system-dir`, `--text-charset`, `--sound-dir`, and
+`--keyboard-sound` options override resource selection. Keep the SD2IEC
+library beside the selected VICE core. The resident supplies its software
+catalog through `--disks`; standalone use without that flag has no software
+catalog. Books and scenario software belong to the resident repository.
 
-Without `--output`, the native host writes final output to state `latest/`.
-The operator capture client defaults to state `captures/live/`. Tests use
-OS temporary directories and disposable software/storage roots. Firmware
-tests copy only required installed ROMs into their own system directory.
+## Mutable state
 
-## Read-only SD cards
+The default state root remains `$XDG_STATE_HOME/c64-resident`, falling back
+to `$HOME/.local/state/c64-resident` for absent, empty, or relative XDG
+values. This historical name deliberately remains unchanged so extraction
+does not migrate or replace existing saved disks.
 
-Software assets include D64 floppies and IMG FAT card images. Images are
-scanned at startup; model listings still contain only ID and label.
-Select the matching equipment with `select_drive`, then use `insert_disk`
-with its catalog ID. There is no fixed SD-card startup option or model
-path argument. Each drive remembers its own inserted/ejected media;
-`eject_disk` and the status media ID apply to the selected drive.
-
-Cards are immutable, bounded to 128 MiB, and never formatted by the host.
-Only one is copied into memory at a time. Switching equipment preserves
-C64 RAM; card insertion and reset return its firmware to the card root.
-
-The locally provisioned SIDPLAY64/1,096-tune card is
-`assets/disks/software/SD Cards/Ultimate-SID-Playlist-0.73.img`. Its
-adjacent JSON manifest maps short filenames to original archive entries
-and hashes. Both are ignored assets, not project-licensed music. See the
-[SD2IEC guide](../native/sd2iec/README.md) to reproduce and validate it.
+Defaults include `disks/` for writable slots, `saves/` for auxiliary data,
+and `latest/` for standalone output. The resident chooses its own socket
+and host log directories and can pass explicit state paths. Never use a
+live state root for tests.
 
 ## Storage slots
 
@@ -108,70 +91,3 @@ under the matching neutral filename. Back up images and their sidecars
 like user documents. Storage IDs remain stable across creation, labelling,
 writes, and root relocation. The storage catalog recognizes its six fixed
 ID filenames; other names are not silently assigned or imported.
-
-## Operator overrides
-
-Resident launcher:
-
-```text
---host-state-dir DIR   Host logs, auxiliary saves, default socket/storage
---system-dir DIR       Libretro system data directory (contains vice/)
---socket PATH          Override just the control socket
---disks DIR           Protected software root
---storage-disks DIR   Fixed-slot writable storage root
---manual-dir DIR      Curated bookshelf root
-```
-
-Native host accepts `--system-dir`, `--save-dir`, `--disks`,
-`--storage-disks`, `--output`, and `--socket`. Automatic state storage slots
-are enabled with the socket; an explicit `--storage-disks` also enables them.
-These are operator configuration, never model-provided filesystem paths.
-Startup attaches to a responsive host unchanged. No fallback socket,
-automatic socket deletion, or live reconfiguration is used.
-
-Manual native startup using the resident's default socket:
-
-```bash
-host_state="${XDG_STATE_HOME:-$HOME/.local/state}/c64-resident"
-mkdir -p "$host_state"
-chmod 700 "$host_state"
-./zig-out/bin/c64-host --socket "$host_state/host.sock"
-```
-
-The older scripted disk scenarios use a separate operator-created fixture,
-not the live storage slots. To prepare it, with standalone VICE installed:
-
-```bash
-mkdir -p assets/example-disks
-# Run only if this disposable image does not already exist:
-c1541 -format 'EXAMPLE,01' d64 assets/example-disks/scratch.d64
-```
-
-## Local migration and fresh start
-
-The local asset move placed protected software, manuals, and licensed ROMs
-under `assets/` with verified unchanged hashes. No user host was running.
-At the operator's request, all seven old storage images were backed up to a
-temporary ZIP with a SHA-256 manifest, verified, then removed from the active
-collection. This includes non-blank saved projects and the example scratch
-disk. No fresh active images were pre-created and no old saves were restored.
-
-State `migrations/lazy-storage.json` records that temporary backup's absolute
-path and original disk hashes. Temporary storage can be cleaned by the OS;
-copy the ZIP somewhere durable if you want to retain these older saves.
-
-Later, eight files from three old storage disks were merged into one active
-image. The neutral-identity migration moved it to `disks/disk-06.d64` and
-changed only its BAM volume name and DOS ID. Every file and directory sector
-was preserved; its box label starts null. The pre-change image is backed up
-temporarily, with its path and file checksums recorded in state
-`migrations/neutral-storage-identities.json`. A subsequent stopped-host
-migration renamed it to its full catalog ID plus `.d64`, without changing
-any image bytes or its ID. State `migrations/id-storage-filenames.json`
-records the verified backup and rename. The old numbered filename is no
-longer active.
-
-Earlier migration manifests and the tiny archive of superseded blank source
-images remain in state `migrations/`. They are historical recovery material,
-not current catalog manifests or ordinary working copies. Old stopped-host
-output in `legacy-captures/` was removed at the operator's request.

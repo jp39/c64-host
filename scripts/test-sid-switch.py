@@ -13,6 +13,7 @@ import tempfile
 import time
 import wave
 
+from paths import test_arguments
 from controller import Controller
 
 
@@ -28,7 +29,7 @@ def host(root):
                        SDL_AUDIODRIVER="dummy")
     with (root / "host.log").open("w") as log:
         process = subprocess.Popen([
-            str(ROOT / "zig-out/bin/c64-host"),
+            str(ROOT / "zig-out/bin/c64-host"), *test_arguments(),
             "--socket", str(socket), "--disks", str(software),
             "--storage-disks", str(root / "storage"),
             "--save-dir", str(root / "saves"),

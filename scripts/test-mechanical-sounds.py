@@ -13,9 +13,12 @@ import tempfile
 import time
 import wave
 
+from paths import test_arguments
 from controller import Controller
 
 ROOT = Path(__file__).resolve().parents[1]
+SOUNDS = Path(os.environ.get("C64_TEST_SOUNDS",
+                            ROOT / "zig-out/share/c64-host/sounds"))
 
 
 @contextmanager
@@ -24,12 +27,14 @@ def host(output, kind, keyboard=None):
     directory.mkdir()
     socket = directory / "host.sock"
     command = [
-        str(ROOT / "zig-out/bin/c64-host"), "--socket", str(socket),
+        str(ROOT / "zig-out/bin/c64-host"), *test_arguments(),
+        "--socket", str(socket),
         "--disks", str(directory / "software"),
         "--storage-disks", str(directory / "disks"),
         "--system-dir", str(directory / "system"),
         "--save-dir", str(directory / "saves"),
         "--output", str(directory / "host"), "--seconds", "20",
+        "--sound-dir", str(SOUNDS),
     ]
     if kind == "keyboard" and keyboard is not None:
         command.extend(["--keyboard-sound", str(keyboard.resolve(strict=True))])
@@ -80,8 +85,8 @@ def events(output, kind):
 def main(keyboard=None):
     output = Path(tempfile.mkdtemp(prefix="ready-mechanical-sounds-"))
     for kind in ("keyboard", "joystick", "power"):
-        assert (ROOT / f"assets/sounds/{kind}.wav").is_file(), (
-            "Run python3 scripts/fetch-mechanical-sounds.py first")
+        assert (SOUNDS / f"{kind}.wav").is_file(), (
+            "Set C64_TEST_SOUNDS to provisioned keyboard/joystick/power WAVs")
 
     with host(output, "keyboard", keyboard) as c:
         c.keys(down=["a"], duration_ms=1500)

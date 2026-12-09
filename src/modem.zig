@@ -11,13 +11,14 @@ pub const Modem = struct {
         const executable = try std.fs.selfExeDirPathAlloc(allocator);
         defer allocator.free(executable);
         const binary = try std.fs.path.resolve(allocator, &.{
-            executable, "../../.tools/tcpser/tcpser",
+            executable, "../libexec/c64-host/tcpser",
         });
         defer allocator.free(binary);
         const binary_z = try allocator.dupeZ(u8, binary);
         defer allocator.free(binary_z);
         if (c.access(binary_z, c.X_OK) != 0) {
-            std.log.err("Missing tcpser; run ./scripts/build-tcpser.sh", .{});
+            std.log.err("Missing installed tcpser; " ++
+                "rebuild/install the host", .{});
             return error.ModemUnavailable;
         }
 

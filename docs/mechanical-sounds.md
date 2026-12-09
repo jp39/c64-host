@@ -13,7 +13,10 @@ python3 scripts/fetch-mechanical-sounds.py
 ```
 
 This downloads checksum-pinned public previews, extracts short transients,
-and installs three small mono PCM16 banks under ignored `assets/sounds/`.
+and provisions three mono PCM16 banks under ignored `assets/sounds/`.
+Run `./scripts/zig build -Doptimize=ReleaseSafe` afterward to install banks
+and notices under `zig-out/share/c64-host/sounds/`. Runtime lookup follows
+the host executable, not the current directory; `--sound-dir` overrides it.
 Each bank has attribution and provenance sidecars. The script skips complete
 existing installations and refuses partial installations or overwrites.
 The recordings are not committed or covered by the project's MIT license.
@@ -78,7 +81,7 @@ sample windows, not the instant sound reaches a speaker. A consistent delay
 is not drift; underrun and queue-reset metrics help diagnose discontinuities.
 No independent impact-onset jitter compensates for that playback delay.
 
-Use these operator flags with either `scripts/c64-pi` or the native host:
+Use these operator flags with the native host (a resident may forward them):
 
 - `--no-keyboard-sound`
 - `--no-joystick-sound`

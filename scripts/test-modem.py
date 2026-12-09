@@ -17,6 +17,7 @@ import threading
 import time
 import unittest
 
+from paths import test_arguments
 from capture import RemoteError
 from controller import Controller
 
@@ -131,7 +132,8 @@ class AdapterTest(unittest.TestCase):
 class HostTest(unittest.TestCase):
     @contextmanager
     def host(self, root, modem=True):
-        command = [str(HOST), "--firmware", "stock", "--mute",
+        command = [str(HOST), *test_arguments(),
+                   "--firmware", "stock", "--mute",
                    "--socket", str(root / "host.sock"),
                    "--disks", str(root / "software"),
                    "--storage-disks", str(root / "disks"),
@@ -277,7 +279,7 @@ class HostTest(unittest.TestCase):
             binary.parent.mkdir(parents=True)
             shutil.copy2(HOST, binary)
 
-            modem = root / ".tools/tcpser/tcpser"
+            modem = root / "zig-out/libexec/c64-host/tcpser"
             modem.parent.mkdir(parents=True)
             child_pid = root / "child.pid"
             scenarios = [
@@ -305,7 +307,7 @@ class HostTest(unittest.TestCase):
                         pid = child_pid.read_text().strip()
                         self.assertFalse(Path(f"/proc/{pid}").exists())
                     else:
-                        self.assertIn("build-tcpser.sh", result.stderr)
+                        self.assertIn("rebuild/install the host", result.stderr)
 
 
 if __name__ == "__main__":

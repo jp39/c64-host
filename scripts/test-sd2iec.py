@@ -11,6 +11,7 @@ import subprocess
 import tempfile
 import time
 
+from paths import test_arguments
 from capture import RemoteError
 from controller import Controller
 from paths import host_paths
@@ -199,7 +200,7 @@ def run(args):
             output.mkdir()
             socket = output / "host.sock"
             launch = [
-                str(ROOT / "zig-out/bin/c64-host"),
+                str(ROOT / "zig-out/bin/c64-host"), *test_arguments(),
                 "--core", str(args.build / "vice_x64sc_libretro.so"),
                 "--firmware", firmware, "--socket", str(socket),
                 "--disks", str(directory / "software"),
@@ -238,6 +239,7 @@ def run(args):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--build", type=Path, default=ROOT / "assets/cores")
+    parser.add_argument("--build", type=Path,
+                        default=ROOT / "zig-out/lib/c64-host")
     parser.add_argument("--firmware", nargs="+", default=["stock", "jiffydos"])
     run(parser.parse_args())

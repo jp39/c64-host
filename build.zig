@@ -24,6 +24,40 @@ pub fn build(b: *std.Build) void {
     const exe = b.addExecutable(.{ .name = "c64-host", .root_module = module });
     b.installArtifact(exe);
 
+    // The optional modem dependency follows the installation prefix.
+    if (std.fs.cwd().access(".tools/tcpser/tcpser", .{})) |_| {
+        b.installFile(".tools/tcpser/tcpser", "libexec/c64-host/tcpser");
+        b.installFile(".tools/tcpser/README.md", "libexec/c64-host/README.md");
+        b.installFile(
+            ".tools/tcpser/source-revision.txt",
+            "libexec/c64-host/source-revision.txt",
+        );
+    } else |_| {}
+
+    // Provisioned resources remain local and retain their own licenses.
+    if (std.fs.cwd().access("assets/system", .{})) |_| {
+        b.installDirectory(.{
+            .source_dir = b.path("assets/system"),
+            .install_dir = .prefix,
+            .install_subdir = "share/c64-host/system",
+        });
+    } else |_| {}
+    const charset = "vendor/vice-libretro/vice/data/C64/" ++
+        "chargen-901225-01.bin";
+    if (std.fs.cwd().access(charset, .{})) |_| {
+        b.installFile(charset, "share/c64-host/system/vice/" ++
+            "chargen-901225-01.bin");
+    } else |_| {}
+
+    // Optional recordings and their notices belong to the machine package.
+    if (std.fs.cwd().access("assets/sounds", .{})) |_| {
+        b.installDirectory(.{
+            .source_dir = b.path("assets/sounds"),
+            .install_dir = .prefix,
+            .install_subdir = "share/c64-host/sounds",
+        });
+    } else |_| {}
+
     // Running and testing share the same imported headers and log adapter.
     const run = b.addRunArtifact(exe);
     run.step.dependOn(b.getInstallStep());

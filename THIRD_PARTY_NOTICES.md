@@ -51,7 +51,7 @@ MIRROR/DUAL switch without copying VICE implementation code into the host.
 Patch context retains upstream GPL terms, and distributed patched cores
 must include the corresponding patch and adapter sources under applicable
 GPL obligations. The build records their hashes in
-`assets/cores/host-sid-sources.sha256`.
+`zig-out/lib/c64-host/host-sid-sources.sha256`.
 
 ### Machine assets
 
@@ -67,22 +67,10 @@ software or part of the project's MIT grant. Obtain C64 and matching drive
 ROM images from an authorized seller and comply with its per-device or
 emulation-environment licensing terms. No JiffyDOS ROMs are bundled here.
 
-The official site provides manuals for free local reference but requests
-no rehosting, except for function-key overlays. Downloaded PDFs and extracted
-text remain ignored assets under `assets/bookshelf/jiffydos/`, not project code
-or packaged documentation. See [asset provisioning](docs/jiffydos.md).
+The separate resident owns manuals and bookshelf provisioning. Historical
+manuals are not packaged host content. See [ROM setup](docs/jiffydos.md).
 
 Official licensing and documentation: https://www.jiffydos.com/
-
-### Optional Turbo Macro Pro documentation
-
-STYLE publishes the native C64 editor/assembler documentation and shared
-TMPx syntax at https://turbo.style64.org/docs/table-of-contents.
-Locally curated text remains an ignored reference asset, not MIT-licensed
-code or packaged project documentation. No publisher font
-is bundled. See [the bookshelf reference](docs/turbo-macro-pro.md) for
-sources, key-symbol conversion, and native-version caveats. Review
-applicable rights before redistribution or broadcast.
 
 ## Native SD2IEC port
 
@@ -119,7 +107,8 @@ contains its license statement in README.md, not a separate COPYING file.
 `scripts/build-tcpser.sh` downloads and builds the source without copying
 implementation code into the MIT host. Source remains under ignored
 `vendor/tcpser/`; the executable, upstream README, and revision record remain
-under ignored `.tools/tcpser/`. The build does not start the program.
+under ignored `.tools/tcpser/`. The Zig install step keeps all three beside
+the installed dependency in `libexec/c64-host/`. The build does not start it.
 The opt-in host `--modem` option launches it as a separate child process,
 communicating over private IP232 transport. No tcpser implementation code
 is linked into the host. See [modem behavior](docs/modem.md).
@@ -234,46 +223,6 @@ Sources: https://pango.gnome.org/ and https://github.com/mity/md4c
 The renderer selects an installed monospace font through Pango. Font
 licenses remain separate; no system font is bundled or relicensed under
 the project's MIT license.
-
-## Historical machine documentation
-
-The optional bookshelf downloads Project 64 text transcriptions of the
-Commodore 64 User's Guide and Programmer's Reference Guide from the Zimmers
-archive. The original manuals and their transcriptions retain separate
-copyright and notices; they are not covered by this project's MIT license.
-The archive's public availability is not a redistribution grant.
-
-Text downloads are operator-provisioned reference material under ignored
-`assets/bookshelf/`, not vendored source or packaged application data. Preserve their
-original notices and review use/redistribution rights before bundling manuals
-or publishing excerpts, captures, or broadcasts containing their content.
-
-Archive: https://www.zimmers.net/anonftp/pub/cbm/c64/manuals/index.html
-
-## Optional BBS directory
-
-The operator-provisioned `assets/bookshelf/bbs-directory.txt` is a dated
-reference snapshot of https://www.c64bbslist.com/ and its embedded public
-spreadsheet, credited there to Microtown BBS. The listing text remains
-third-party reference material, not covered by the project MIT license.
-Public access is not a redistribution grant. It is ignored, not packaged;
-review applicable rights before redistribution or broadcast. See
-[the directory reference](docs/bbs-directory.md) for provenance and limits.
-
-## Optional Pi SDK resident dependencies
-
-The TypeScript resident uses `@earendil-works/pi-coding-agent` 1.7.0 and its
-Pi AI/agent-core packages (MIT), plus TypeBox (MIT). Development tooling
-includes tsx (MIT), TypeScript (Apache-2.0), and Node.js type definitions
-(MIT). The installed versions are recorded in `package-lock.json`; runtime
-packages and transitive dependencies are installed under ignored
-`node_modules/`, not vendored here.
-
-Pi owns the provider and OAuth implementations. No upstream OAuth source
-was copied into the application. Preserve dependency notices if bundling a
-runtime or dependencies; inspect actual transitive package contents rather
-than treating this short summary as a complete dependency license audit.
-Standalone Python host-control scripts use the standard library only.
 
 ## Zig
 

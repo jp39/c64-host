@@ -3,15 +3,17 @@
 ## Start a controllable host
 
 ```bash
-mkdir -p assets/disks/software
+mkdir -p /absolute/software
 # Storage images are created lazily in XDG state, not the software root.
 host_state="${XDG_STATE_HOME:-$HOME/.local/state}/c64-resident"
 mkdir -p "$host_state"
-./zig-out/bin/c64-host --socket "$host_state/host.sock"
+./zig-out/bin/c64-host --socket "$host_state/host.sock" \
+  --disks /absolute/software
 ```
 
-The host scans `assets/disks/software/` once at startup. Every image there
-is forced read-only regardless of its relative filename or client flags.
+The host scans the explicit `--disks DIR` catalog once at startup.
+Every image there is forced read-only regardless of its relative filename
+or client flags.
 Six fixed writable storage slots are advertised separately. Their D64s
 live under XDG state `disks/` and are formatted only on first insertion.
 Listing the catalog creates no images. Existing storage is reused directly;
@@ -30,7 +32,7 @@ private assets outside version control when choosing other paths.
 ## SD2IEC cards and live equipment replacement
 
 The software catalog also accepts read-only `.img` FAT card images. Put
-them alongside D64 assets under `assets/disks/software/` before host
+them alongside D64s in the operator-selected software catalog before host
 startup. Listings still expose only opaque IDs and labels; no host paths
 or protection/allocation metadata are added.
 
@@ -316,7 +318,8 @@ save your work and stop the host. For each old catalog image, its working
 copy key was SHA-256(relative path + NUL + original file bytes). Inspect
 those files before moving anything: modified working copies contain saves.
 Preserve the latest storage images in XDG state `disks/`, using the fixed
-slot filenames, and put software in `assets/disks/software/`. Keep modified
+slot filenames, and put software in the explicit `--disks` root.
+Keep modified
 software and unmatched old copies backed up until identified.
 Verify hashes and saved disk directories, then remove only confirmed
 redundant working copies. Never replace a saved disk with its blank source.

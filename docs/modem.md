@@ -14,11 +14,7 @@ From the repository root:
 ./zig-out/bin/c64-host --modem
 ```
 
-Or let the resident launch the configured machine:
-
-```bash
-./scripts/c64-pi --modem
-```
+A separate resident can request this startup option through its launcher.
 
 The option is startup-only and off by default. It is retained in the
 resident's resume command and configured power-on options. Attaching to an
@@ -26,8 +22,8 @@ existing host never changes its modem configuration or starts another
 modem. The host and modem survive the resident exiting; powering off the
 host stops its modem too.
 
-The host resolves `.tools/tcpser/tcpser` relative to its installed location
-under `zig-out/bin/`, not through PATH. It never fetches or builds at runtime.
+The host resolves `../libexec/c64-host/tcpser` from its executable,
+not through PATH or a resident checkout. It never fetches or builds at runtime.
 For an existing checkout, rebuild individual components with
 `./scripts/build-tcpser.sh`, `./scripts/build-core.sh`, and
 `./scripts/zig build -Doptimize=ReleaseSafe` as appropriate. The core build

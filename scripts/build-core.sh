@@ -52,22 +52,23 @@ cp src/vice_modem.c "$source_dir/retrodep/c64-host-modem.c"
 make -C "$source_dir" -j"${JOBS:-4}" EMUTYPE=x64sc
 
 # Binaries and their provenance stay local, outside the committed sources.
-mkdir -p assets/cores
+output=${1:-zig-out/lib/c64-host}
+mkdir -p "$output"
 # Replace the inode, never overwrite code mapped by a running host.
-core_file=$(mktemp assets/cores/.vice-core.XXXXXX)
+core_file=$(mktemp "$output/.vice-core.XXXXXX")
 trap 'rm -f "$core_file"' EXIT
 cp "$source_dir/vice_x64sc_libretro.so" "$core_file"
 chmod 755 "$core_file"
-mv -f "$core_file" assets/cores/vice_x64sc_libretro.so
-core_file=$(mktemp assets/cores/.sd2iec.XXXXXX)
+mv -f "$core_file" "$output/vice_x64sc_libretro.so"
+core_file=$(mktemp "$output/.sd2iec.XXXXXX")
 cp .tools/sd2iec/sd2iec-host.so "$core_file"
 chmod 755 "$core_file"
-mv -f "$core_file" assets/cores/sd2iec-host.so
-cp .tools/sd2iec/sources.sha256 assets/cores/sd2iec-sources.sha256
+mv -f "$core_file" "$output/sd2iec-host.so"
+cp .tools/sd2iec/sources.sha256 "$output/sd2iec-sources.sha256"
 sha256sum patches/vice-host-sd2iec.patch native/sd2iec/vice-adapter.c \
-    native/sd2iec/upstream.sha256 >> assets/cores/sd2iec-sources.sha256
-printf '%s\n' "$revision" > assets/cores/source-revision.txt
+    native/sd2iec/upstream.sha256 >> "$output/sd2iec-sources.sha256"
+printf '%s\n' "$revision" > "$output/source-revision.txt"
 sha256sum patches/vice-host-modem.patch src/vice_modem.c \
-    > assets/cores/host-modem-sources.sha256
+    > "$output/host-modem-sources.sha256"
 sha256sum patches/vice-host-sid.patch src/vice_sid.c \
-    > assets/cores/host-sid-sources.sha256
+    > "$output/host-sid-sources.sha256"

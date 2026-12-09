@@ -51,105 +51,34 @@ not a fallback to stock. The other two files satisfy additional ROM lookups
 made by the pinned core; they do not enable other model-selectable drives.
 All ROMs remain ignored assets, not packaged project content.
 
-## Select firmware
 
-The resident launcher prepares the computer before Pi opens. If no host is
-running, it prefers JiffyDOS when the licensed required pair is available;
-otherwise it selects stock before starting. To require a startup profile:
+## Build and use
 
-```bash
-./scripts/c64-pi --firmware jiffydos
-# Or, for software that needs the original firmware:
-./scripts/c64-pi --firmware stock
-```
-
-This preference applies only when off. Any responsive running host is
-attached unchanged, even if its firmware differs or is unknown. Explicit
-JiffyDOS without the required pair is an error. A failed JiffyDOS launch is
-never retried with stock. `--attach` requires an existing host and never
-starts one.
-
-The model's separate power tool must explicitly choose
-`power_on({"firmware":"jiffydos"})` or `power_on({"firmware":"stock"})` on
-every call. Missing firmware is a schema error, even when already running;
-there is no tool default. Check `power_status` for active firmware and
-available profiles before choosing.
-
-For operator-only manual startup, the native host accepts a firmware flag:
+After provisioning ROMs under this host checkout's assets/system/vice,
+run `./scripts/zig build -Doptimize=ReleaseSafe` to install them beneath
+`zig-out/share/c64-host/system/vice/`. Keep these licensed files private.
 
 ```bash
-host_state="${XDG_STATE_HOME:-$HOME/.local/state}/c64-resident"
-mkdir -p "$host_state"
-./zig-out/bin/c64-host --firmware jiffydos --socket "$host_state/host.sock"
+./zig-out/bin/c64-host --firmware jiffydos
 ```
 
-The native host's stock default for standalone use is not used by model
-power-on: the adapter always passes the model's explicit choice.
+`--system-dir DIR` selects another explicit root containing `vice/`.
+The native standalone default is stock; no failed launch falls back to
+another firmware. Reset retains the selected firmware.
 
-For model `power_on` calls, a matching running machine is reused. A
-different or unknown active firmware returns an error without changing the
-machine. Save work and explicitly power off before changing profiles; no
-implicit restart or fallback occurs. Older hosts report unknown firmware
-and need an operator-approved rebuild and restart for profile selection,
-but the launcher can attach to them as-is. Reset keeps the selected firmware.
-
-The core uses true-drive emulation and disables automatic loading warp.
-Wait for the JiffyDOS banner and BASIC READY prompt before entering commands.
-Power-on success means video is available, not that boot has finished.
-
-## Install the manual on the shelf
-
-Visit the [official documentation page](https://www.jiffydos.com/). Under
-Documentation, download these links into `assets/bookshelf/jiffydos/`, using
-the local names shown:
-
-| Official link | Local filename |
-| --- | --- |
-| JiffyDOS User Manual (searchable) | `user-manual.pdf` |
-| JiffyDOS Function Key Overlays | `function-key-overlays.pdf` |
-| JiffyDOS C64 Installation Guide | `c64-installation.pdf` |
-| JiffyDOS 1541 Installation Guide | `1541-installation.pdf` |
-| JiffyDOS 1541 II Installation Guide | `1541-ii-installation.pdf` |
-
-Create the directory first if needed. Keep existing copies rather than
-silently overwriting them. Installation guides describe physical hardware
-work, not emulator setup. The searchable user manual is version 6.01.
-
-With Poppler's `pdftotext` installed, convert the manual to the fixed shelf
-filename. This shell fragment refuses to overwrite an existing text file:
-
-```bash
-mkdir -p bookshelf
-(
-  set -o noclobber
-  pdftotext -layout assets/bookshelf/jiffydos/user-manual.pdf - \
-    > assets/bookshelf/jiffydos.txt
-)
-```
-
-The resident exposes this as manual ID **`jiffydos`**, with the same bounded
-search/read rules as the Commodore guides. For `--manual-dir DIR`, install
-`jiffydos.txt` directly in that directory. Restart/reload the resident after
-adding the ID or replacing cached book text. No character-prompt changes
-are needed. The current local shelf already has the extracted v6.01 text.
-
-The PDFs have a local provenance/checksum record. The official site permits
-free manual downloads but asks for links to its main page and no rehosting,
-except for overlays. Keep PDFs and extracted text local; they are not
-MIT-licensed or redistributable project documentation.
+Manual downloads and the model-facing bookshelf belong to the resident
+repository. No historical manual is packaged in this host repository.
 
 ## Verify
 
-After the full native build and ROM provisioning, run:
+Run the paired-firmware check with disposable state and disks:
 
 ```bash
-python3 scripts/test-jiffydos.py
+C64_TEST_SYSTEM="$PWD/zig-out/share/c64-host/system" \
+  python3 scripts/test-jiffydos.py
 ```
 
-This needs `c1541` on PATH and uses fresh disposable hosts/disks. It checks
-stock/JiffyDOS boot, load acceleration, save/reset/reload, and unchanged
-source disks. `npm run test:host` also exercises firmware selection when
-the licensed ROM pair is available; ordinary unit tests need no ROMs.
+This also needs standalone VICE's `c1541` on PATH.
 
 [c64-image]: https://store.go4retro.com/jiffydos-64-kernal-rom-overlay-image/
 [drive-images]: https://store.go4retro.com/jiffydos-1541-dos-rom-overlay-image/

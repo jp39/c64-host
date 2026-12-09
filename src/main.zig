@@ -101,11 +101,11 @@ const Driver = struct {
 };
 
 const Arguments = struct {
-    core: []const u8 = "assets/cores/vice_x64sc_libretro.so",
+    core: []const u8 = "",
     script: ?[]const u8 = null,
     socket: ?[]const u8 = null,
     text_charset: ?[]const u8 = null,
-    disks: ?[]const u8 = "assets/disks/software",
+    disks: ?[]const u8 = null,
     storage_disks: ?[]const u8 = null,
     output: []const u8 = "",
     system_dir: []const u8 = "",
@@ -115,7 +115,9 @@ const Arguments = struct {
     modem: bool = false,
     borderless: bool = false,
     commentary: bool = false,
-    keyboard_sound: ?[]const u8 = @import("mechanical_sound.zig").keyboard_path,
+    sound_dir: ?[]const u8 = null,
+    keyboard_sound: ?[]const u8 = null,
+    keyboard_enabled: bool = true,
     joystick_sound: bool = true,
     power_sound: bool = true,
     history_ms: u32 = @import("history.zig").default_ms,
@@ -136,6 +138,7 @@ fn parseArguments(args: []const [:0]u8) !?Arguments {
                     "[--text-charset FILE] [--history-ms N] " ++
                     "[--firmware stock|jiffydos] [--mute] [--borderless] " ++
                     "[--commentary] [--modem] " ++
+                    "[--sound-dir DIR] " ++
                     "[--keyboard-sound WAV | --no-keyboard-sound] " ++
                     "[--no-joystick-sound] [--no-power-sound]\n",
                 .{},
@@ -160,7 +163,7 @@ fn parseArguments(args: []const [:0]u8) !?Arguments {
         }
 
         if (std.mem.eql(u8, flag, "--no-keyboard-sound")) {
-            result.keyboard_sound = null;
+            result.keyboard_enabled = false;
             continue;
         }
 
@@ -208,8 +211,11 @@ fn parseArguments(args: []const [:0]u8) !?Arguments {
             result.save_dir = value;
         } else if (std.mem.eql(u8, flag, "--output")) {
             result.output = value;
+        } else if (std.mem.eql(u8, flag, "--sound-dir")) {
+            result.sound_dir = value;
         } else if (std.mem.eql(u8, flag, "--keyboard-sound")) {
             result.keyboard_sound = value;
+            result.keyboard_enabled = true;
         } else if (std.mem.eql(u8, flag, "--seconds")) {
             const duration = try std.fmt.parseFloat(f64, value);
             if (duration <= 0) return error.InvalidTime;
@@ -282,21 +288,36 @@ fn loadTextCharset(
     }
     if (args.text_charset) |path| return try readTextCharset(allocator, path);
 
-    // Reuse the local ROM in the pinned VICE checkout without copying or
-    // embedding it. A core installed on its own can still serve screenshots.
-    const path = "vendor/vice-libretro/vice/data/C64/chargen-901225-01.bin";
+    // Installed licensed data is independent of the caller working directory.
+    const executable = try std.fs.selfExeDirPathAlloc(allocator);
+    defer allocator.free(executable);
+    const path = try std.fs.path.resolve(allocator, &.{
+        executable, "../share/c64-host/system/vice/chargen-901225-01.bin",
+    });
+    defer allocator.free(path);
     return readTextCharset(allocator, path) catch |err| {
-        if (err != error.FileNotFound) {
-            std.log.warn("Screen text disabled: default charset: {s}", .{
-                @errorName(err),
-            });
-        }
+        if (err != error.FileNotFound) return err;
         return null;
     };
 }
 
 fn loadMechanicalSounds(core: *Core, args: Arguments) !void {
     const sound = @import("mechanical_sound.zig");
+    var arena = std.heap.ArenaAllocator.init(core.allocator);
+    defer arena.deinit();
+    const allocator = arena.allocator();
+    const keyboard = if (args.sound_dir) |root|
+        try std.fs.path.join(allocator, &.{ root, "keyboard.wav" })
+    else
+        null;
+    const joystick = if (args.sound_dir) |root|
+        try std.fs.path.join(allocator, &.{ root, "joystick.wav" })
+    else
+        null;
+    const power = if (args.sound_dir) |root|
+        try std.fs.path.join(allocator, &.{ root, "power.wav" })
+    else
+        null;
     const banks = [_]struct {
         player: *sound.Player,
         path: ?[]const u8,
@@ -304,18 +325,21 @@ fn loadMechanicalSounds(core: *Core, args: Arguments) !void {
     }{
         .{
             .player = &core.keysound,
-            .path = args.keyboard_sound,
-            .default = sound.keyboard_path,
+            .path = if (args.keyboard_enabled)
+                args.keyboard_sound orelse keyboard
+            else
+                null,
+            .default = keyboard orelse "",
         },
         .{
             .player = &core.joysound,
-            .path = if (args.joystick_sound) sound.joystick_path else null,
-            .default = sound.joystick_path,
+            .path = if (args.joystick_sound) joystick else null,
+            .default = joystick orelse "",
         },
         .{
             .player = &core.powersound,
-            .path = if (args.power_sound) sound.power_path else null,
-            .default = sound.power_path,
+            .path = if (args.power_sound) power else null,
+            .default = power orelse "",
         },
     };
     var missing = false;
@@ -327,8 +351,8 @@ fn loadMechanicalSounds(core: *Core, args: Arguments) !void {
             missing = true;
         };
     }
-    if (missing) std.log.warn("Mechanical sounds missing; run " ++
-        "python3 scripts/fetch-mechanical-sounds.py", .{});
+    if (missing) std.log.warn("Optional mechanical sounds missing " ++
+        "from the configured sound directory", .{});
 }
 
 fn run(allocator: std.mem.Allocator, requested: Arguments) !void {
@@ -345,7 +369,24 @@ fn run(allocator: std.mem.Allocator, requested: Arguments) !void {
         "XDG_STATE_HOME",
         ".local/state",
     );
-    if (args.system_dir.len == 0) args.system_dir = "assets/system";
+    if (args.core.len == 0) {
+        const executable = try std.fs.selfExeDirPathAlloc(strings);
+        args.core = try std.fs.path.resolve(strings, &.{
+            executable, "../lib/c64-host/vice_x64sc_libretro.so",
+        });
+    }
+    if (args.sound_dir == null) {
+        const executable = try std.fs.selfExeDirPathAlloc(strings);
+        args.sound_dir = try std.fs.path.resolve(strings, &.{
+            executable, "../share/c64-host/sounds",
+        });
+    }
+    if (args.system_dir.len == 0) {
+        const executable = try std.fs.selfExeDirPathAlloc(strings);
+        args.system_dir = try std.fs.path.resolve(strings, &.{
+            executable, "../share/c64-host/system",
+        });
+    }
     if (args.storage_disks == null and args.socket != null) {
         args.storage_disks = try std.fs.path.join(
             strings,
@@ -391,7 +432,6 @@ fn run(allocator: std.mem.Allocator, requested: Arguments) !void {
     const directories = [_][]const u8{
         args.system_dir,
         args.save_dir,
-        "assets/cores",
         args.output,
     };
     for (directories) |path| try std.fs.cwd().makePath(path);
@@ -707,6 +747,27 @@ test "borderless is an opt-in native startup switch" {
     })).?;
     try std.testing.expect(options.borderless);
     try std.testing.expect(options.mute);
+}
+
+test "explicit resource paths and sound toggles remain independent" {
+    const options = (try parseArguments(&.{
+        @constCast("c64-host"),
+        @constCast("--core"),
+        @constCast("/package/core.so"),
+        @constCast("--sound-dir"),
+        @constCast("/package/sounds"),
+        @constCast("--keyboard-sound"),
+        @constCast("/custom/keyboard.wav"),
+        @constCast("--no-keyboard-sound"),
+    })).?;
+    try std.testing.expectEqualStrings("/package/core.so", options.core);
+    try std.testing.expectEqualStrings("/package/sounds", options.sound_dir.?);
+    try std.testing.expectEqualStrings(
+        "/custom/keyboard.wav",
+        options.keyboard_sound.?,
+    );
+    try std.testing.expect(!options.keyboard_enabled);
+    try std.testing.expect(options.joystick_sound and options.power_sound);
 }
 
 test {

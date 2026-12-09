@@ -14,6 +14,7 @@ import uuid
 import struct
 import zlib
 
+from paths import test_arguments
 from capture import RemoteError
 from controller import Controller
 
@@ -70,7 +71,7 @@ def host(output, collection, name):
                        SDL_AUDIODRIVER="dummy")
     with (output / f"{name}.log").open("w") as log:
         process = subprocess.Popen([
-            str(ROOT / "zig-out/bin/c64-host"),
+            str(ROOT / "zig-out/bin/c64-host"), *test_arguments(),
             "--socket", str(path), "--disks", str(collection / "software"),
             "--storage-disks", str(collection / "storage"),
             "--mute", "--seconds", "120",

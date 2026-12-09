@@ -8,16 +8,12 @@ The host must keep running if a controller pauses, disconnects, or crashes.
 A separate client can observe pixels/sound and control keyboard, joysticks,
 disks, and reset through a Unix socket. A bounded command queue separates
 network acceptance from native application. Native calls stay on the
-emulation thread regardless of controller language. The resident is stock
-Pi plus a TypeScript C64 extension in its own process. Standalone Python
-capture/control clients remain useful for operator scripts and tests.
+emulation thread regardless of controller language. Standalone Python
+capture/control clients are provided for operator scripts and tests.
 
-Pi owns the editor/task lifecycle, model loop, provider adapters,
-authentication, session history, and compaction. The extension registers
-only C64/bookshelf tools and a final prompt/tool projection, with private
-configuration separate from coding Pi. OAuth and credentials remain outside
-the model-facing tools. See [agent details](agent-harness.md) and
-[SDK boundary](pi-sdk-boundary.md).
+The AI resident is a separate application and repository. It owns model
+providers, authentication, sessions, prompts, books, scenario disks, and
+model-facing tool policy. This host has no Pi or Hermes dependency.
 
 ## Threads inside the host
 

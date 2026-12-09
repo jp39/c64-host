@@ -14,6 +14,7 @@ import time
 import wave
 import zlib
 
+from paths import test_arguments
 from capture import capture, read_exact
 
 
@@ -79,7 +80,7 @@ def run(muted):
     output = Path(tempfile.mkdtemp(prefix="c64-capture-"))
     path = output / "host.sock"
     command = [
-        str(root / "zig-out/bin/c64-host"),
+        str(root / "zig-out/bin/c64-host"), *test_arguments(),
         "--socket", str(path),
         "--disks", str(output / "software"),
         "--storage-disks", str(output / "storage"),

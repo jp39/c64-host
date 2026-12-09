@@ -10,6 +10,7 @@ import subprocess
 import tempfile
 import time
 
+from paths import test_arguments
 from capture import RemoteError
 from controller import Controller
 from paths import host_paths
@@ -40,7 +41,8 @@ def host(directory, collection, firmware):
     output.mkdir()
     socket = output / "host.sock"
     command = [
-        str(ROOT / "zig-out/bin/c64-host"), "--firmware", firmware,
+        str(ROOT / "zig-out/bin/c64-host"), *test_arguments(),
+        "--firmware", firmware,
         "--socket", str(socket), "--disks", str(directory / "software"),
         "--storage-disks", str(collection),
         "--mute", "--save-dir", str(directory / "saves"),
@@ -69,7 +71,8 @@ def run():
         directory = Path(temporary)
         # Missing assets must fail before boot, not silently use stock.
         rejected = subprocess.run([
-            str(ROOT / "zig-out/bin/c64-host"), "--firmware", "jiffydos",
+            str(ROOT / "zig-out/bin/c64-host"), *test_arguments(),
+            "--firmware", "jiffydos",
             "--system-dir", str(directory / "missing-system"),
         ], cwd=directory, capture_output=True, text=True, timeout=5)
         assert rejected.returncode != 0

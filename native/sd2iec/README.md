@@ -9,8 +9,8 @@ VICE's file-level virtual-drive traps.
 ## Operator and model workflow
 
 Build with `./scripts/build-core.sh` and the normal Zig host build.
-Put FAT images alongside D64 assets under `assets/disks/software/`, or
-the operator's `--disks` root. The catalog scans once at host startup.
+Put FAT images alongside D64s in the operator's `--disks` root.
+The catalog scans once at host startup.
 There is no fixed-card path option, model path argument, download tool,
 or host-directory backend.
 
@@ -41,48 +41,6 @@ This is guidance, not a software-enforced power-cycle gate.
 Cards and all software assets are always write-protected, even with
 `readonly:false`. Writable storage remains the six existing D64 slots.
 No card is automatically created, formatted, or overwritten.
-
-## Provision a SID library
-
-Requirements: dosfstools (`mkfs.fat`), mtools, the downloaded official
-SIDPLAY64 v1.21 archive, and Ultimate SID Playlist v0.73 archive. These
-assets have their own rights; no player, music, or generated image belongs
-in Git.
-
-```sh
-python3 scripts/make-sid-card.py \
-  --player /path/to/sidplay64-all-versions-v1.21.zip \
-  --collection /path/to/den-ultimate-sid-lista-v073.zip \
-  "assets/disks/software/SD Cards/Ultimate-SID-Playlist-0.73.img"
-```
-
-The script refuses existing output, builds a 16 MiB FAT16 card, and reads
-back/hash-checks every file before publishing. It includes the dedicated
-`normal/sidplay64-sd2iec.prg` as `SIDPLAY64.PRG` and all 1,096 `Mod/`
-tunes, preserving their song-length stamps. The collection has 26 populated
-numeric/letter folders. Each fits the non-REU player's 164-entry limit.
-Unique, readable filenames fit the C64's 16-byte directory field; the
-ignored JSON sidecar maps them to original archive names and hashes.
-
-On the C64, insert this card, load `"SIDPLAY64.PRG",8,1`, then `RUN`.
-Six Returns accept the player's defaults. Space reads a directory;
-Return opens a folder or tune; Delete goes to the parent directory.
-
-For DJ sets, cursor navigation in the loaded directory leaves music
-playing, so highlight the next tune while listening. Changing folders
-(Return on a folder or Delete to its parent) or reloading with Space stops
-playback; it is not background browsing. Prefer the current folder to
-minimize silence, and plan any folder change before the transition.
-This follows the upstream v1.21 source at revision
-`aa607572dfdd09838456ca4a7033f5c97fc00a2e`:
-[`keys_navigate_normal.tas`][sidplay-keys] calls `wjs_resetCia` before those
-operations; [`cia_reset3.tas`][sidplay-reset] disables playback and clears
-the SID registers. This is a source check, not a live continuity test.
-
-[sidplay-keys]:
-https://gitlab.com/6R6/sidplay64-reu/-/blob/aa60757/src/keys_navigate_normal.tas
-[sidplay-reset]:
-  https://gitlab.com/6R6/sidplay64-reu/-/blob/aa607572/src/cia_reset3.tas
 
 ## Implementation and limits
 
@@ -133,14 +91,12 @@ The URL is mutable: retain the evaluated archive in
 `.tools/sd2iec-source.tar.gz`. The build refuses a changed archive and
 checks `upstream.sha256` for all reused modules/headers. Source remains
 under ignored `vendor/sd2iec/`; binaries and hashes stay under ignored
-`assets/cores/`. Installation replaces inodes, never overwrites mapped
+`zig-out/lib/c64-host/`. Installation replaces inodes, never overwrites mapped
 libraries. The existing modem patch is applied unchanged.
 
 ```sh
-python3 native/sd2iec/test-api.py assets/cores/sd2iec-host.so
+python3 native/sd2iec/test-api.py zig-out/lib/c64-host/sd2iec-host.so
 python3 scripts/test-sd2iec.py
-python3 scripts/test-sidplay64.py \
-  "assets/disks/software/SD Cards/Ultimate-SID-Playlist-0.73.img"
 ```
 
 The real-core regression uses disposable roots and ROM copies. It checks

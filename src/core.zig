@@ -110,7 +110,10 @@ pub const Core = struct {
             .unknown = std.AutoHashMap(c_uint, void).init(allocator),
             .system_dir = try absoluteZ(strings, system_dir),
             .save_dir = try absoluteZ(strings, save_dir),
-            .assets_dir = try absoluteZ(strings, "assets/cores"),
+            .assets_dir = try absoluteZ(
+                strings,
+                std.fs.path.dirname(path) orelse ".",
+            ),
         };
     }
 

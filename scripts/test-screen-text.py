@@ -8,6 +8,7 @@ import subprocess
 import tempfile
 import time
 
+from paths import test_arguments
 from capture import RemoteError, request
 from controller import Controller
 
@@ -52,7 +53,8 @@ def run(charset, commentary=False):
         environment = dict(os.environ, SDL_VIDEODRIVER="dummy",
                            SDL_AUDIODRIVER="dummy")
         command = [
-            "./zig-out/bin/c64-host", "--mute", "--socket", str(socket),
+            "./zig-out/bin/c64-host", *test_arguments(),
+            "--mute", "--socket", str(socket),
             "--disks", str(collection),
             "--storage-disks", str(directory / "storage"),
             "--save-dir", str(directory / "saves"),
