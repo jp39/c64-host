@@ -3,7 +3,7 @@ const std = @import("std");
 pub fn build(b: *std.Build) void {
     const target = b.standardTargetOptions(.{});
     const optimize = b.standardOptimizeOption(.{});
-    // Zig imports the C declarations; only variadic logging needs C code.
+    // C adapters provide variadic logging and the native modem worker.
     const module = b.createModule(.{
         .root_source_file = b.path("src/main.zig"),
         .target = target,
@@ -17,22 +17,12 @@ pub fn build(b: *std.Build) void {
         .flags = &.{"-std=c99"},
     });
     module.addCSourceFile(.{
-        .file = b.path("src/modem_process.c"),
-        .flags = &.{"-std=c99"},
+        .file = b.path("src/modem_native.c"),
+        .flags = &.{"-std=c11"},
     });
     module.link_libc = true;
     const exe = b.addExecutable(.{ .name = "c64-host", .root_module = module });
     b.installArtifact(exe);
-
-    // The optional modem dependency follows the installation prefix.
-    if (std.fs.cwd().access(".tools/tcpser/tcpser", .{})) |_| {
-        b.installFile(".tools/tcpser/tcpser", "libexec/c64-host/tcpser");
-        b.installFile(".tools/tcpser/README.md", "libexec/c64-host/README.md");
-        b.installFile(
-            ".tools/tcpser/source-revision.txt",
-            "libexec/c64-host/source-revision.txt",
-        );
-    } else |_| {}
 
     // Provisioned resources remain local and retain their own licenses.
     if (std.fs.cwd().access("assets/system", .{})) |_| {

@@ -104,14 +104,15 @@ a later version. Upstream identifies Jim Brain as the copyright holder;
 retain upstream copyright and contributor notices. The pinned checkout
 contains its license statement in README.md, not a separate COPYING file.
 
-`scripts/build-tcpser.sh` downloads and builds the source without copying
-implementation code into the MIT host. Source remains under ignored
-`vendor/tcpser/`; the executable, upstream README, and revision record remain
-under ignored `.tools/tcpser/`. The Zig install step keeps all three beside
-the installed dependency in `libexec/c64-host/`. The build does not start it.
-The opt-in host `--modem` option launches it as a separate child process,
-communicating over private IP232 transport. No tcpser implementation code
-is linked into the host. See [modem behavior](docs/modem.md).
+Historical dependency: tcpser is no longer built, installed, or launched.
+The host's outbound modem is an independent MIT-licensed implementation;
+no tcpser implementation code is linked into the host. See
+[modem behavior](docs/modem.md).
+
+Older local checkouts may retain ignored source in `vendor/tcpser/`,
+build outputs in `.tools/tcpser/`, or previously installed binaries in
+`libexec/c64-host/`. These are not used by the native modem. Their upstream
+licensing and any redistribution obligations remain unchanged.
 
 If redistributing tcpser binaries, include the applicable GPL license text,
 preserve notices, and meet the GPL's corresponding-source requirements for

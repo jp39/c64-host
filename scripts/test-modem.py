@@ -8,8 +8,6 @@ from contextlib import contextmanager
 import ctypes
 import os
 from pathlib import Path
-import shutil
-import signal
 import socket
 import subprocess
 import tempfile
@@ -145,7 +143,7 @@ class HostTest(unittest.TestCase):
         if modem:
             command.append("--modem")
         env = dict(os.environ, SDL_VIDEODRIVER="dummy",
-                   SDL_AUDIODRIVER="dummy", C64_TEST_API_TOKEN="not-in-child")
+                   SDL_AUDIODRIVER="dummy")
         with (root / "host.log").open("w+") as log:
             process = subprocess.Popen(command, cwd=ROOT, env=env,
                                        stdout=log, stderr=log)
@@ -175,7 +173,7 @@ class HostTest(unittest.TestCase):
         except (OSError, RemoteError):
             return False
 
-    def test_dial_reset_and_child_failure(self):
+    def test_dial_and_reset_without_child_process(self):
         with tempfile.TemporaryDirectory(prefix="modem-host-") as temp:
             root = Path(temp)
             server = socket.socket()
@@ -207,21 +205,7 @@ class HostTest(unittest.TestCase):
             worker.start()
             try:
                 with self.host(root) as (process, controller):
-                    modem_pid = children(process.pid)[0]
-                    environ = Path(f"/proc/{modem_pid}/environ").read_bytes()
-                    self.assertNotIn(b"not-in-child", environ)
-                    # No host catalog lock or control socket is inherited.
-                    fds = Path(f"/proc/{modem_pid}/fd")
-                    targets = [os.readlink(fd) for fd in fds.iterdir()]
-                    self.assertFalse(any(".lock" in p for p in targets))
-                    inodes = {p[8:-1] for p in targets
-                              if p.startswith("socket:[")}
-                    tcp = Path("/proc/net/tcp").read_text().splitlines()[1:]
-                    listeners = [line.split()[1] for line in tcp
-                                 if line.split()[3] == "0A" and
-                                 line.split()[9] in inodes]
-                    self.assertEqual(len(listeners), 1)
-                    self.assertTrue(listeners[0].startswith("0100007F:"))
+                    self.assertEqual(children(process.pid), [])
 
                     controller.type(
                         '10 OPEN2,2,0,CHR$(8)+CHR$(0)\n'
@@ -245,13 +229,9 @@ class HostTest(unittest.TestCase):
                         '50 PRINT B$\nRUN\n')
 
                     wait_for(lambda: self.screen_contains(controller, "OK"))
-                    os.kill(modem_pid, signal.SIGKILL)
-                    wait_for(lambda: "Modem failed" in
-                             (root / "host.log").read_text())
-
                     self.assertIsNone(process.poll())
                     self.assertEqual(children(process.pid), [])
-                    # Input/reset still work, and no new modem is spawned.
+                    # Input/reset still work without a modem subprocess.
                     controller.reset()
                     wait_for(lambda: self.screen_contains(controller, "READY."))
                     self.assertEqual(children(process.pid), [])
@@ -266,48 +246,7 @@ class HostTest(unittest.TestCase):
                 with tempfile.TemporaryDirectory(prefix="modem-shutdown-") as t:
                     root = Path(t)
                     with self.host(root, modem) as (process, _):
-                        owned = children(process.pid)
-                        self.assertEqual(len(owned), int(modem))
-
-                    for pid in owned:
-                        self.assertFalse(Path(f"/proc/{pid}").exists())
-
-    def test_startup_failures_are_explicit(self):
-        with tempfile.TemporaryDirectory(prefix="modem-startup-") as temp:
-            root = Path(temp)
-            binary = root / "zig-out/bin/c64-host"
-            binary.parent.mkdir(parents=True)
-            shutil.copy2(HOST, binary)
-
-            modem = root / "zig-out/libexec/c64-host/tcpser"
-            modem.parent.mkdir(parents=True)
-            child_pid = root / "child.pid"
-            scenarios = [
-                ("missing", None, "ModemUnavailable"),
-                ("exited", "exit 7", "Modem"),
-                ("unresponsive", "exec /bin/sleep 60", "ModemStartupTimeout"),
-            ]
-            for name, body, expected in scenarios:
-                with self.subTest(name=name):
-                    if body:
-                        modem.write_text(
-                            f"#!/bin/sh\necho $$ > '{child_pid}'\n{body}\n")
-                        modem.chmod(0o755)
-
-                    result = subprocess.run([
-                        str(binary), "--modem", "--disks",
-                        str(root / "software"), "--system-dir",
-                        str(root / "system"), "--save-dir",
-                        str(root / "saves"), "--output", str(root / "output"),
-                    ], cwd=ROOT, capture_output=True, text=True, timeout=10)
-
-                    self.assertNotEqual(result.returncode, 0)
-                    self.assertIn(expected, result.stderr)
-                    if body:
-                        pid = child_pid.read_text().strip()
-                        self.assertFalse(Path(f"/proc/{pid}").exists())
-                    else:
-                        self.assertIn("rebuild/install the host", result.stderr)
+                        self.assertEqual(children(process.pid), [])
 
 
 if __name__ == "__main__":

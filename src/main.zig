@@ -453,7 +453,7 @@ fn run(allocator: std.mem.Allocator, requested: Arguments) !void {
     // The host owns the modem, independently of any resident/socket client.
     // Keep its transport alive through core shutdown and serial cleanup.
     var modem: ?@import("modem.zig").Modem = if (args.modem)
-        try @import("modem.zig").Modem.start(allocator)
+        try @import("modem.zig").Modem.start()
     else
         null;
     defer if (modem) |*device| device.deinit();

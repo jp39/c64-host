@@ -9,7 +9,6 @@ resident checkout or caller cwd:
 | --- | --- |
 | `bin/c64-host` | Native executable |
 | `lib/c64-host/` | VICE core, paired SD2IEC library, provenance |
-| `libexec/c64-host/tcpser` | Optional owned modem dependency |
 | `share/c64-host/system/vice/` | Licensed ROMs and screen charset |
 | `share/c64-host/sounds/` | Optional recordings and attribution |
 

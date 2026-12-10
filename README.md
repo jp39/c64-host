@@ -19,7 +19,6 @@ and `.tools/`. The build installs under `zig-out/`:
 
 - `bin/c64-host`
 - `lib/c64-host/`: VICE, paired SD2IEC library, provenance records
-- `libexec/c64-host/tcpser`: optional modem dependency
 - `share/c64-host/system/`: licensed system data and screen charset
 - `share/c64-host/sounds/`: optional mechanical recordings and their notices
 
@@ -62,7 +61,9 @@ performed by this repository split.
 
 `--core`, `--system-dir`, `--text-charset`, and `--sound-dir` override native
 resource locations. `--modem`, `--commentary`, and `--borderless` are opt-in.
-See [storage](docs/storage-layout.md), [controls](docs/live-controls.md),
+The modem is implemented in the host; no helper executable is required.
+See [modem](docs/modem.md), [storage](docs/storage-layout.md),
+[controls](docs/live-controls.md),
 [capture protocol](docs/capture-protocol.md), and
 [architecture](docs/architecture.md). Standalone Python clients in
 `scripts/` use the standard library only.
