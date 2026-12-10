@@ -129,7 +129,7 @@ class AdapterTest(unittest.TestCase):
 
 class HostTest(unittest.TestCase):
     @contextmanager
-    def host(self, root, modem=True):
+    def host(self, root):
         command = [str(HOST), *test_arguments(),
                    "--firmware", "stock", "--mute",
                    "--socket", str(root / "host.sock"),
@@ -140,8 +140,6 @@ class HostTest(unittest.TestCase):
                    "--output", str(root / "output"),
                    "--no-keyboard-sound", "--no-joystick-sound",
                    "--no-power-sound"]
-        if modem:
-            command.append("--modem")
         env = dict(os.environ, SDL_VIDEODRIVER="dummy",
                    SDL_AUDIODRIVER="dummy")
         with (root / "host.log").open("w+") as log:
@@ -240,13 +238,13 @@ class HostTest(unittest.TestCase):
                 worker.join(timeout=16)
             self.assertEqual(errors, [])
 
-    def test_normal_shutdown_and_default_off(self):
-        for modem in (True, False):
-            with self.subTest(modem=modem):
-                with tempfile.TemporaryDirectory(prefix="modem-shutdown-") as t:
-                    root = Path(t)
-                    with self.host(root, modem) as (process, _):
-                        self.assertEqual(children(process.pid), [])
+    def test_normal_shutdown_with_always_enabled_modem(self):
+        with tempfile.TemporaryDirectory(prefix="modem-shutdown-") as temp:
+            root = Path(temp)
+            with self.host(root) as (process, _):
+                self.assertEqual(children(process.pid), [])
+                self.assertIn("Native modem ready",
+                              (root / "host.log").read_text())
 
 
 if __name__ == "__main__":

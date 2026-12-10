@@ -1,4 +1,4 @@
-# Optional internet modem
+# Internet modem
 
 The host presents an outbound Hayes-compatible modem through VICE's
 emulated C64 user port. The modem is implemented in the host under MIT;
@@ -11,13 +11,13 @@ From the repository root:
 
 ```bash
 ./scripts/build.sh
-./zig-out/bin/c64-host --modem
+./zig-out/bin/c64-host
 ```
 
-A separate resident can request this startup option through its launcher.
-The option is startup-only and off by default. Attaching to an existing
-host never changes its modem configuration. The host and modem survive
-the resident exiting; powering off the host stops its modem too.
+The modem is always enabled; no startup switch is required. Networking
+starts only when C64 software explicitly dials a destination. The host and
+modem survive the resident exiting; powering off the host stops its modem
+too.
 
 For an existing checkout, rebuild the host with
 `./scripts/zig build -Doptimize=ReleaseSafe`. The VICE modem adapter is
@@ -138,7 +138,7 @@ The native tests cover commands, binary framing, Telnet, guarded escape,
 DTR, connection failure, backpressure, late DNS, and bounded shutdown.
 The real-core tests cover split IP232 frames, literal escapes, bounded
 adapter backpressure, loopback dialing through real C64 serial hardware,
-reset, default-off behavior, absence of child processes, and shutdown.
+reset, always-enabled startup, absence of child processes, and shutdown.
 
 Tests use local sockets and disposable system, output, software, and
 storage directories. They never call a public service or modify saved

@@ -60,8 +60,9 @@ The historical XDG state root remains `c64-resident`; no state migration is
 performed by this repository split.
 
 `--core`, `--system-dir`, `--text-charset`, and `--sound-dir` override native
-resource locations. `--modem`, `--commentary`, and `--borderless` are opt-in.
-The modem is implemented in the host; no helper executable is required.
+resource locations. `--commentary` and `--borderless` are opt-in.
+The modem is always enabled and implemented in the host; no helper
+executable is required. Connections are made only when C64 software dials.
 See [modem](docs/modem.md), [storage](docs/storage-layout.md),
 [controls](docs/live-controls.md),
 [capture protocol](docs/capture-protocol.md), and
