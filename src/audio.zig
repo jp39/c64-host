@@ -69,7 +69,8 @@ pub const Audio = struct {
         if (integer == self.sample_rate) return;
 
         // Rate changes discard old samples rather than mixing time bases.
-        const samples = try allocator.alloc(i16, integer * max_ms / 1000 * 2);
+        const length = @as(usize, integer) * max_ms / 1000 * 2;
+        const samples = try allocator.alloc(i16, length);
         allocator.free(self.samples);
         self.* = .{ .samples = samples, .sample_rate = integer };
     }
@@ -153,6 +154,23 @@ pub const Audio = struct {
         };
     }
 };
+
+test "highest accepted audio rate allocates a complete stereo ring" {
+    const allocator = std.testing.allocator;
+    var ring: Audio = .{};
+    defer ring.deinit(allocator);
+    try ring.configure(allocator, 192000);
+    try std.testing.expectEqual(@as(u32, 192000), ring.sample_rate);
+    try std.testing.expectEqual(@as(usize, 192000 * 30 * 2), ring.samples.len);
+    try std.testing.expectError(
+        error.InvalidSampleRate,
+        ring.configure(allocator, 192001),
+    );
+    ring.append(&.{ 1, -2 }, std.time.ns_per_s);
+    var clip = try ring.snapshot(allocator, max_ms);
+    defer clip.deinit(allocator);
+    try std.testing.expectEqualSlices(i16, &.{ 1, -2 }, clip.samples);
+}
 
 test "audio wraps, truncates early windows, owns copies, and encodes WAV" {
     const allocator = std.testing.allocator;
