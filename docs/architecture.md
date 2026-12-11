@@ -86,6 +86,8 @@ See [live control semantics](live-controls.md) and
 - Joystick replacement and expiry are independent for each physical port.
 - Typing is a bounded physical state machine, never a clipboard injection.
 - Operator scripts use lane generations to invalidate obsolete releases.
+  Scripted typing queues only its next scan transition; a stall stretches
+  typing instead of applying an overdue press and release in one frame.
 - First live physical mutation cancels pending script input/disk changes,
   retaining
   operator snapshots and quit. Avoid competing input sources in agent runs.

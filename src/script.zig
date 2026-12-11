@@ -50,12 +50,20 @@ const State = struct {
     pad: u16 = 0,
 };
 
+const Typing = struct {
+    text: []const u8,
+    generation: u64,
+    character: usize = 0,
+    phase: u2 = 0,
+};
+
 const Event = struct {
     at: u64,
     serial: u64,
     value: union(enum) {
         action: Action,
         state: State,
+        typing: Typing,
     },
 };
 
@@ -311,6 +319,10 @@ pub const Script = struct {
                     try driver.logAction(action.op, event.at, now);
                     try self.apply(action, now, driver);
                 },
+                .typing => |typing| {
+                    if (typing.generation != self.generations[0]) continue;
+                    try self.typeNext(typing, event.at, now, driver);
+                },
             }
         }
     }
@@ -372,35 +384,50 @@ pub const Script = struct {
         now: u64,
         generation: u64,
     ) !void {
-        for (text, 0..) |character, i| {
-            const at = now + i * 160_000_000;
-            const keys = try textKeys(character);
-            var modifiers: [512]bool = @splat(false);
-            modifiers[304] = keys[304];
+        if (text.len == 0) return;
+        try self.push(.{
+            .at = now,
+            .serial = 0,
+            .value = .{ .typing = .{
+                .text = text,
+                .generation = generation,
+            } },
+        });
+    }
 
-            // Give Shift a separate keyboard scan before the character.
-            // Releasing the character first avoids intermittent punctuation
-            // errors seen with simultaneous modifier and character events.
-            try self.schedule(at, .{
-                .lane = 0,
-                .generation = generation,
-                .keys = modifiers,
-            });
-            try self.schedule(at + 40_000_000, .{
-                .lane = 0,
-                .generation = generation,
-                .keys = keys,
-            });
-            try self.schedule(at + 100_000_000, .{
-                .lane = 0,
-                .generation = generation,
-                .keys = modifiers,
-            });
-            try self.schedule(at + 140_000_000, .{
-                .lane = 0,
-                .generation = generation,
-            });
-        }
+    fn typeNext(
+        self: *Script,
+        typing: Typing,
+        scheduled: u64,
+        now: u64,
+        driver: anytype,
+    ) !void {
+        const keys = try textKeys(typing.text[typing.character]);
+        var modifiers: [512]bool = @splat(false);
+        modifiers[304] = keys[304];
+        try driver.setKeys(switch (typing.phase) {
+            0, 2 => modifiers,
+            1 => keys,
+            3 => @splat(false),
+        });
+        var next = typing;
+        if (typing.phase == 3) {
+            next.character += 1;
+            next.phase = 0;
+            if (next.character == typing.text.len) return;
+        } else next.phase += 1;
+        const delays = [_]u64{ 40_000_000, 60_000_000, 40_000_000, 20_000_000 };
+        const delay = delays[typing.phase];
+        // Keep normal cadence, but never catch up scans in the same frame.
+        const at = if (scheduled + delay > now)
+            scheduled + delay
+        else
+            now + delay;
+        try self.push(.{
+            .at = at,
+            .serial = 0,
+            .value = .{ .typing = next },
+        });
     }
 
     /// Live control takes ownership once. Keep operator snapshots/quit,
@@ -409,7 +436,7 @@ pub const Script = struct {
         var kept: usize = 0;
         for (self.events.items) |event| {
             const keep = switch (event.value) {
-                .state => false,
+                .state, .typing => false,
                 .action => |action| action.op == .snapshot or
                     action.op == .quit,
             };
@@ -515,6 +542,40 @@ test "typing separates Shift from the character and release cancels it" {
     try script.tick(150_000_000, &driver);
     try script.tick(300_000_000, &driver);
     try std.testing.expect(!driver.keys['a']);
+}
+
+test "stalled typing preserves scans, repeated letters, and cancellation" {
+    const allocator = std.testing.allocator;
+    var script = try Script.init(allocator, allocator, .{
+        .actions = &.{.{ .at = 0, .op = .type, .text = "\"aa" }},
+    }, ".");
+    defer script.deinit();
+    var driver: TestDriver = .{};
+
+    try script.tick(0, &driver);
+    try std.testing.expect(driver.keys[304] and !driver.keys['2']);
+    try script.tick(200_000_000, &driver);
+    try std.testing.expect(driver.keys[304] and driver.keys['2']);
+    try script.tick(200_000_000, &driver);
+    try std.testing.expect(driver.keys['2']);
+    try script.tick(400_000_000, &driver);
+    try std.testing.expect(driver.keys[304] and !driver.keys['2']);
+    try script.tick(600_000_000, &driver);
+    try std.testing.expectEqual(@as([512]bool, @splat(false)), driver.keys);
+    try script.tick(800_000_000, &driver);
+    try std.testing.expect(!driver.keys['a']);
+    try script.tick(1_000_000_000, &driver);
+    try std.testing.expect(driver.keys['a']);
+    try script.tick(1_200_000_000, &driver);
+    try std.testing.expect(!driver.keys['a']);
+    try script.tick(1_400_000_000, &driver);
+    try script.tick(1_600_000_000, &driver);
+    try script.tick(1_800_000_000, &driver);
+    try std.testing.expect(driver.keys['a']);
+    try script.cancelControls(&driver);
+    try script.tick(2_000_000_000, &driver);
+    try std.testing.expectEqual(@as([512]bool, @splat(false)), driver.keys);
+    try std.testing.expectEqual(@as(usize, 0), script.events.count());
 }
 
 test "joystick actions select physical ports and expire independently" {
