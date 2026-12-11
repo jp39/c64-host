@@ -49,7 +49,9 @@ or per-frame pixel allocation is needed at stable geometry.
 
 Receives owned copies of frames and filenames through a small bounded queue.
 It writes PPM files without holding the queue lock during disk I/O. It never
-uses borrowed VICE buffers or calls into the core.
+uses borrowed VICE buffers or calls into the core. Submission never waits
+for its lock: contention reports `ObservationBusy`, and a full queue reports
+`ObservationQueueFull`, without silently retrying or dropping a snapshot.
 
 Shutdown drains queued jobs. The active emulation loop never joins a job.
 This worker is not a general task executor or a place to run model SDKs.

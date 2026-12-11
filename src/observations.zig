@@ -23,12 +23,12 @@ pub const Observations = struct {
         frame: Frame,
         path: []const u8,
     ) !void {
-        self.mutex.lock();
+        if (frame.pixels.len == 0) return error.NoVideoFrame;
+        if (!self.mutex.tryLock()) return error.ObservationBusy;
         defer self.mutex.unlock();
 
         // Bound pending copies so a slow disk cannot grow memory indefinitely.
         if (self.jobs.items.len >= 4) return error.ObservationQueueFull;
-        if (frame.pixels.len == 0) return error.NoVideoFrame;
 
         var copy = try frame.clone(self.allocator);
         errdefer copy.deinit(self.allocator);
@@ -91,6 +91,25 @@ pub const Observations = struct {
     }
 };
 
+test "observation submission rejects a busy worker without waiting" {
+    const allocator = std.testing.allocator;
+    var writer: Observations = .{ .allocator = allocator };
+    defer writer.deinit();
+    var frame: Frame = .{};
+    defer frame.deinit(allocator);
+    try frame.update(allocator, &.{ 0, 0, 255, 0 }, 1, 1, 4, 1, 0);
+
+    {
+        writer.mutex.lock();
+        defer writer.mutex.unlock();
+        try std.testing.expectError(
+            error.ObservationBusy,
+            writer.submit(frame, "unused.ppm"),
+        );
+        try std.testing.expectEqual(@as(usize, 0), writer.jobs.items.len);
+    }
+}
+
 test "observation worker owns pixels and drains output on shutdown" {
     const allocator = std.testing.allocator;
     var temporary = std.testing.tmpDir(.{});
@@ -106,8 +125,6 @@ test "observation worker owns pixels and drains output on shutdown" {
     defer frame.deinit(allocator);
     try frame.update(allocator, &.{ 0, 0, 255, 0 }, 1, 1, 4, 1, 0);
 
-    try writer.start();
-
     // Reject invalid jobs before any file is opened by the worker.
     const empty: Frame = .{};
     try std.testing.expectError(
@@ -116,6 +133,7 @@ test "observation worker owns pixels and drains output on shutdown" {
     );
 
     try writer.submit(frame, output);
+    try writer.start();
     // Reusing the source must not change the worker's owned red pixel.
     try frame.update(allocator, &.{ 255, 0, 0, 0 }, 1, 1, 4, 1, 1);
 
