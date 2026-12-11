@@ -124,14 +124,17 @@ Early windows can be shorter than requested. See the protocol's clock rules.
 Scripted image output remains PPM. Live responses use standard PNG and WAV;
 encoding happens on the capture worker without external codec dependencies.
 Metrics record the last frame timestamp and loop-start timer offset.
+Timing percentiles use the last 4096 samples per series, with the scope,
+limit, and actual sample counts recorded in `metrics.json`. Timing maxima
+and frame counters cover the whole session; sample storage never grows.
 
 The C64 runs at normal speed while no actions arrive. We do not pause for
 model inference, emulate faster to hide latency, or queue indefinite holds.
 
 ## Remaining engineering work
 
-- Measure long-session clock drift and bound timing-statistics memory; add
-  adaptive audio resampling only if measurements justify it.
+- Measure long-session clock drift; add adaptive audio resampling only if
+  measurements justify it.
 - Explore persistent machine snapshots and operator-only recovery controls.
 - Harden filesystem access and process isolation for unattended operation.
 - Add stream capture; opt-in public reply commentary already renders as a

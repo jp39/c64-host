@@ -240,6 +240,43 @@ fn percentile(sorted: []const u64, fraction: f64) f64 {
     return millis(sorted[index]);
 }
 
+const TimingSamples = struct {
+    const capacity = 4096;
+    samples: [capacity]u64 = undefined,
+    count: usize = 0,
+    next: usize = 0,
+    maximum: u64 = 0,
+
+    fn append(self: *TimingSamples, value: u64) void {
+        self.samples[self.next] = value;
+        self.next = (self.next + 1) % capacity;
+        self.count = @min(self.count + 1, capacity);
+        self.maximum = @max(self.maximum, value);
+    }
+
+    fn values(self: *TimingSamples) []u64 {
+        return self.samples[0..self.count];
+    }
+};
+
+test "timing samples wrap without losing the lifetime maximum" {
+    var samples: TimingSamples = .{};
+    try std.testing.expectEqual(@as(f64, 0), percentile(samples.values(), 1));
+    samples.append(99999);
+    for (0..TimingSamples.capacity * 3) |i| samples.append(i);
+    try std.testing.expectEqual(TimingSamples.capacity, samples.count);
+    try std.testing.expectEqual(@as(u64, 99999), samples.maximum);
+    std.mem.sort(u64, samples.values(), {}, std.sort.asc(u64));
+    try std.testing.expectEqual(
+        @as(u64, TimingSamples.capacity * 2),
+        samples.values()[0],
+    );
+    try std.testing.expectEqual(
+        @as(u64, TimingSamples.capacity * 3 - 1),
+        samples.values()[samples.count - 1],
+    );
+}
+
 pub fn main() !void {
     if (builtin.os.tag != .linux or builtin.cpu.arch != .x86_64) {
         @compileError("Initial host targets Linux x86-64");
@@ -544,10 +581,8 @@ fn run(allocator: std.mem.Allocator, requested: Arguments) !void {
         _ = c.signal(c.SIGTERM, previous_term);
     }
 
-    var intervals: std.ArrayList(u64) = .empty;
-    defer intervals.deinit(allocator);
-    var work: std.ArrayList(u64) = .empty;
-    defer work.deinit(allocator);
+    var intervals: TimingSamples = .{};
+    var work: TimingSamples = .{};
 
     const start = clock.read();
     var deadline = start;
@@ -566,7 +601,7 @@ fn run(allocator: std.mem.Allocator, requested: Arguments) !void {
             if (asSeconds(elapsed) >= duration) break;
         }
         if (viewer.poll()) break;
-        if (frames != 0) try intervals.append(allocator, now - previous);
+        if (frames != 0) intervals.append(now - previous);
         previous = now;
 
         try script.tick(elapsed, &driver);
@@ -605,7 +640,7 @@ fn run(allocator: std.mem.Allocator, requested: Arguments) !void {
         }
         const period: u64 = @intFromFloat(std.time.ns_per_s / fps);
         frames += 1;
-        try work.append(allocator, clock.read() - now);
+        work.append(clock.read() - now);
         deadline += period;
 
         // Normal frames sleep until their deadline. After a large stall,
@@ -629,8 +664,8 @@ fn run(allocator: std.mem.Allocator, requested: Arguments) !void {
     writer.finish();
     if (writer.failed) return error.ObservationWriteFailed;
 
-    std.mem.sort(u64, intervals.items, {}, std.sort.asc(u64));
-    std.mem.sort(u64, work.items, {}, std.sort.asc(u64));
+    std.mem.sort(u64, intervals.values(), {}, std.sort.asc(u64));
+    std.mem.sort(u64, work.values(), {}, std.sort.asc(u64));
     const metrics = .{
         .elapsed_s = asSeconds(elapsed),
         .run_calls = frames,
@@ -650,14 +685,18 @@ fn run(allocator: std.mem.Allocator, requested: Arguments) !void {
             .power = core.powersound.serial,
         },
         .late_frames = late_frames,
+        .timing_percentile_scope = "last_samples",
+        .timing_sample_limit = TimingSamples.capacity,
         .frame_interval_ms = .{
-            .median = percentile(intervals.items, 0.5),
-            .p95 = percentile(intervals.items, 0.95),
-            .max = percentile(intervals.items, 1),
+            .samples = intervals.count,
+            .median = percentile(intervals.values(), 0.5),
+            .p95 = percentile(intervals.values(), 0.95),
+            .max = millis(intervals.maximum),
         },
         .loop_work_ms = .{
-            .p95 = percentile(work.items, 0.95),
-            .max = percentile(work.items, 1),
+            .samples = work.count,
+            .p95 = percentile(work.values(), 0.95),
+            .max = millis(work.maximum),
         },
         .observations_written = writer.completed,
         .last_frame_monotonic_ns = core.frame.captured_ns,
